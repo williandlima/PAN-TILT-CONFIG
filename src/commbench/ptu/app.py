@@ -24,13 +24,15 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QDial
                                QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QStyle,
                                QTabBar, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
+from commbench.core.clock import now
 from commbench.core.records import Direction
 from commbench.core.session import Session
 from commbench.gui import theme
 from commbench.gui.send_bar import HistoryLineEdit
 from commbench.gui.widgets import Panel, section_title
-from commbench.ptu.docklight import (CRLF, MODES, RxChunker, count_params, fill_params, line,
-                                     needs_confirmation, valid_value)
+from commbench.ptu.docklight import (CRLF, MODES, RxChunker, changes_setting, count_params,
+                                     fill_params, is_reset_progress, line, needs_confirmation,
+                                     valid_value)
 from commbench.ptu.dpcl import ResponseTracker
 from commbench.ptu.project import EXT, Project
 from commbench.transports.serial_t import SerialConfig, SerialTransport, list_serial_ports
@@ -124,10 +126,13 @@ class MainWindow(QMainWindow):
         self.project = Project()
         self.path: Path | None = None
         self.dirty = False
-        self.lines: list[tuple[float, str, bytes]] = []   # (ts, "TX"/"RX", bytes): tudo que passou
+        self.lines: list[tuple[float, str, bytes | str]] = []   # (ts, "TX"/"RX"/"ERRO", dados)
         self.mode = "ASCII"
         self.log_file = None
         self.log_path: Path | None = None
+        # Algum parâmetro mudou no PTU ('*' a um comando de configuração) e o DS
+        # ainda não foi aceito: sem DS, o valor se perde ao desligar o PTU.
+        self.pending_ds = False
 
         self._menu()
         central = QWidget()
@@ -151,8 +156,9 @@ class MainWindow(QMainWindow):
         self.st_conn = QLabel()
         self.st_pos = QLabel()
         self.st_log = QLabel()
+        self.st_ds = QLabel()
         self.st_count = QLabel()
-        for w in (self.st_conn, self.st_pos, self.st_log):
+        for w in (self.st_conn, self.st_pos, self.st_log, self.st_ds):
             self.statusBar().addWidget(w)
         self.statusBar().addPermanentWidget(self.st_count)
 
@@ -313,8 +319,19 @@ class MainWindow(QMainWindow):
         return panel
 
     # ================================================================ comunicação
+    def _confirm_pending_ds(self, action: str) -> bool:
+        """Pergunta antes de `action` se há valor enviado ao PTU e não gravado com DS."""
+        if not self.pending_ds:
+            return True
+        return ask(self, "DS não enviado",
+                   "Há parâmetros alterados no PTU que ainda NÃO foram gravados com DS.\n"
+                   "Sem o DS, eles voltam ao valor antigo quando o PTU for desligado.\n\n"
+                   f"{action} mesmo assim?") == QMessageBox.StandardButton.Yes
+
     def toggle_connection(self) -> None:
         if self.session.is_open:
+            if not self._confirm_pending_ds("Parar a comunicação"):
+                return
             self._flush_rx(force=True)
             self.session.close()
         else:
@@ -526,12 +543,21 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"{'*' if self.dirty else ''}{name} — {APP_NAME} {APP_VERSION}")
 
     # ================================================================ log
+    def stop_log(self) -> None:
+        if self.log_file is None:
+            return
+        self._flush_rx(force=True)      # a linha incompleta que já chegou vai para o arquivo
+        try:
+            self.log_file.close()
+        except OSError:
+            pass
+        self.log_file = None
+        self.log_btn.setChecked(False)
+        self._update_state()
+
     def toggle_log(self) -> None:
         if self.log_file is not None:
-            self.log_file.close()
-            self.log_file = None
-            self.log_btn.setChecked(False)
-            self._update_state()
+            self.stop_log()
             return
         serial = str(self.settings.value("serial", "SN"))
         default = self._docs_dir() / f"PTU-D300E_{serial}_{datetime.now():%Y%m%d_%H%M}.txt"
@@ -570,15 +596,16 @@ class MainWindow(QMainWindow):
         self.lines.clear()
         self.term.clear()
 
-    def _paint(self, ts: float, d: str, data: bytes) -> None:
+    def _paint(self, ts: float, d: str, data: bytes | str) -> None:
         color = {"TX": theme.ORANGE, "RX": theme.RX}.get(d, theme.ERROR)
-        # '!' = erro do PTU; a resposta do reset (!T!T!P!P*) não é erro.
-        if d == "RX" and data.lstrip().startswith(b"!") and not data.startswith(b"!T!T!P!P"):
+        # '!' = erro do PTU; o andamento do reset (!T, !P, ...*) não é erro.
+        if d == "RX" and isinstance(data, bytes) and data.lstrip().startswith(b"!") \
+                and not is_reset_progress(data):
             color = theme.ERROR
         self.term.appendHtml(f'<span style="color:{color};white-space:pre">'
                              f'{html.escape(line(ts, d, data, self.mode))}</span>')
 
-    def _add(self, ts: float, d: str, data: bytes) -> None:
+    def _add(self, ts: float, d: str, data: bytes | str) -> None:
         self.lines.append((ts, d, data))
         if len(self.lines) > MAX_LINES:
             del self.lines[: len(self.lines) - MAX_LINES]
@@ -588,11 +615,39 @@ class MainWindow(QMainWindow):
         if at_bottom:
             sb.setValue(sb.maximum())
         if self.log_file is not None:
-            self.log_file.write(line(ts, d, data, "ASCII") + "\n")
-            self.log_file.flush()
-        if d == "RX":
-            self.tracker.received(data.decode("ascii", "replace"))
+            try:
+                self.log_file.write(line(ts, d, data, "ASCII") + "\n")
+                self.log_file.flush()
+            except OSError as exc:
+                self._log_failed(exc)
+        if d == "RX" and not is_reset_progress(data):
+            text = data.decode("ascii", "replace")
+            cmd = self.tracker.received(text)
+            if cmd and text.lstrip().startswith("*"):
+                if cmd == "DS":
+                    self.pending_ds = False
+                elif changes_setting(cmd):
+                    self.pending_ds = True
+                self._refresh_ds()
             self._refresh_position()
+
+    def _log_failed(self, exc: OSError) -> None:
+        """Pen drive removido, disco cheio...: para o log em vez de falhar a cada linha."""
+        path = self.log_path
+        bad, self.log_file = self.log_file, None
+        try:
+            bad.close()
+        except OSError:
+            pass
+        self.log_btn.setChecked(False)
+        self._update_state()
+        msg = f"O log foi interrompido: não foi possível gravar em\n{path}\n\n{exc}"
+        self._add(now(), "ERRO", msg.replace("\n", " "))
+        QTimer.singleShot(0, lambda: QMessageBox.warning(self, "Log em arquivo", msg))
+
+    def _refresh_ds(self) -> None:
+        self.st_ds.setText(f'   <b style="color:{theme.ORANGE}">⚠ Falta gravar com DS</b>'
+                           if self.pending_ds else "")
 
     def _flush_rx(self, force: bool = False) -> None:
         for ts, chunk in self.rx.flush_idle(force):
@@ -607,7 +662,7 @@ class MainWindow(QMainWindow):
                 self._flush_rx(force=True)        # o que já chegou vai antes, na ordem real
                 self._add(r.ts, "TX", r.data)
             elif r.direction == Direction.ERROR:
-                self._add(r.ts, "ERRO", r.text.encode("ascii", "replace"))
+                self._add(r.ts, "ERRO", r.text)
                 if r.text.startswith("Erro de leitura") and self.session.transport is not None:
                     self.session.close()
                     self._update_state()
@@ -665,14 +720,12 @@ class MainWindow(QMainWindow):
         self.settings.setValue("history", json.dumps(self.input.history[-50:]))
 
     def closeEvent(self, ev) -> None:  # noqa: N802
-        if not self._confirm_discard():
+        if not self._confirm_discard() or not self._confirm_pending_ds("Fechar o programa"):
             ev.ignore()
             return
         self._save_settings()
+        self.stop_log()
         self.session.close()
-        if self.log_file is not None:
-            self.log_file.close()
-            self.log_file = None
         super().closeEvent(ev)
 
 

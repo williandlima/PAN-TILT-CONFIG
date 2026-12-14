@@ -68,20 +68,30 @@ class Project:
     @classmethod
     def load(cls, path: str | Path) -> "Project":
         data = json.loads(Path(path).read_text(encoding="utf-8"))
-        if data.get("format") != FORMAT:
+        if not isinstance(data, dict) or data.get("format") != FORMAT:
             raise ValueError("Este arquivo não é um projeto do PAN-TILT CONFIG")
-        version = int(data.get("version", 0))
+        try:
+            version = int(data.get("version", 0))
+        except (TypeError, ValueError):
+            raise ValueError("Arquivo de projeto danificado (versão inválida)") from None
         if version > VERSION:
             raise ValueError("Arquivo criado por uma versão mais nova do PAN-TILT CONFIG")
+        raw = data.get("send_sequences", [])
+        params = data.get("parameters") or {}
+        if not isinstance(raw, list) or not all(isinstance(s, dict) for s in raw) \
+                or not isinstance(params, dict):
+            raise ValueError("Arquivo de projeto danificado (lista de sequências inválida)")
         seqs = []
-        for s in data.get("send_sequences", []):
+        for s in raw:
             text = str(s.get("sequence", s.get("command", ""))).strip()   # v1 usava "command"
             if text:
                 seqs.append({"name": str(s.get("name", "")), "sequence": text})
         if version < 2:
-            params = data.get("parameters") or {}
             cmds = [f"{k}{params[k]}" for k in _V1_ORDER if k in params]
             if cmds:
                 seqs.insert(0, {"name": "Configuração importada", "sequence": " ".join(cmds)})
-        return cls(sequences=seqs, port=str(data.get("port", "")),
-                   baud=int(data.get("baud", 9600) or 9600))
+        try:
+            baud = int(data.get("baud", 9600) or 9600)
+        except (TypeError, ValueError):
+            raise ValueError("Arquivo de projeto danificado (baud inválido)") from None
+        return cls(sequences=seqs, port=str(data.get("port", "")), baud=baud)

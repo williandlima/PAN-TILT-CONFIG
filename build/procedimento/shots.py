@@ -3,11 +3,24 @@
 O emulador reproduz o comportamento registrado nas capturas do procedimento
 original (firmware v3.5.0): eco de cada byte, '*' para comando aceito,
 '* Tilt/Pan reset speed is N' na consulta, e a mensagem de partida.
+
+Uso (Linux ou macOS — a porta serial virtual é uma pty):
+    QT_SCALE_FACTOR=2 python build/procedimento/shots.py <pasta_de_saída>
+Depois: node build/procedimento/make_doc.js <pasta_de_saída> <arquivo.docx>
+(make_doc.js também precisa de f2_gerenciador.png, a Figura 2 do PTC original).
 """
-import os, pty, sys, threading, time, tty
-os.environ["QT_QPA_PLATFORM"] = "offscreen"
-sys.path.insert(0, "/home/user/commbench/src")
+import os, sys, threading, time
+from pathlib import Path
+if sys.platform == "win32":
+    sys.exit("shots.py precisa de Linux ou macOS (usa uma pty como porta serial virtual).")
+import pty, tty
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "src"))
+if len(sys.argv) < 2:
+    sys.exit(__doc__)
 OUT = sys.argv[1]
+Path(OUT).mkdir(parents=True, exist_ok=True)
 
 master, slave = pty.openpty()
 tty.setraw(slave)
@@ -83,8 +96,6 @@ comm("f6_passos1a3")
 w.clear_comm()
 from commbench.ptu.app import question_box
 box = question_box(w, "Enviar DS?", needs_confirmation("DS")); box.setStyleSheet("QLabel#qt_msgbox_label{min-width:330px}")
-if 0: box = QMessageBox(QMessageBox.Icon.Question, "Enviar DS?", needs_confirmation("DS"),
-                  QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, w)
 box.show(); pump(0.2); box.adjustSize(); pump(0.3); box.grab().save(f"{OUT}/f7_confirma_ds.png"); box.close()
 typed("RPS"); typed("DS")
 comm("f8_passos4e5")
@@ -95,3 +106,29 @@ comm("f9_partida")
 w.toggle_log()
 print("pty:", SLAVE)
 w.session.close()
+
+# ---- recorte das telas de comunicação + destaque (vermelho) das respostas
+# Índices = linhas de texto na tela (0 = primeira). Tupla = bloco de linhas.
+from PIL import Image, ImageDraw
+import numpy as np
+MARCAS = {"f6_passos1a3": [2, 5, 8], "f8_passos4e5": [2, 5], "f9_partida": [(1, 3), 6, 9]}
+for nome, marcas in MARCAS.items():
+    im = Image.open(f"{OUT}/{nome}.png").convert("RGB")
+    a = np.asarray(im).astype(int)
+    h = a.shape[0]
+    rows = [y for y in range(90, h - 140) if (a[y, 40:a.shape[1] - 40].max(axis=1) > 150).sum() > 3]
+    grupos, ini, ant = [], rows[0], rows[0]
+    for y in rows[1:]:
+        if y - ant > 3:
+            grupos.append((ini, ant)); ini = y
+        ant = y
+    grupos.append((ini, ant))
+    grupos = [g for g in grupos if g[1] - g[0] > 8]
+    dr = ImageDraw.Draw(im)
+    for m in marcas:
+        i0, i1 = (m, m) if isinstance(m, int) else m
+        y0, y1 = grupos[i0][0] - 6, grupos[i1][1] + 6
+        xs = np.where((a[y0:y1, 30:a.shape[1] - 40].max(axis=2) > 150).any(axis=0))[0]
+        dr.rectangle((24, y0, 30 + xs.max() + 10, y1), outline=(230, 40, 40), width=4)
+    im.crop((0, 0, im.width, max(rows) + 30)).save(f"{OUT}/{nome}_c.png")
+print("telas em", OUT)

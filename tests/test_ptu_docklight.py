@@ -117,3 +117,48 @@ def test_imports_v1_file_from_version_0_2(tmp_path):
     # limite de velocidade antes da velocidade, limite de curso antes do LU
     assert p.sequences[0] == {"name": "Configuração importada", "sequence": "PU2000 PS1000 PNU-500 LU"}
     assert p.sequences[1] == {"name": "Ler posição", "sequence": "PP TP"}
+
+
+# ---------------------------------------------------------------- correções da revisão
+def test_rx_cr_only_lines_are_split():
+    c = RxChunker()
+    out = c.feed(b"* 1000\r* -500\r", 1.0)
+    assert [b for _, b in out] == [b"* 1000\r"]          # o 2º <CR> espera: pode vir <LF>
+    assert c.flush_idle(force=True) == [(1.0, b"* -500\r")]
+    c2 = RxChunker()
+    assert [b for _, b in c2.feed(b"* 1\r", 1.0) + c2.feed(b"\n* 2\r\n", 1.1)] == [b"* 1\r\n", b"* 2\r\n"]
+
+
+def test_reset_progress_is_not_error():
+    from commbench.ptu.docklight import is_reset_progress
+    for ok in (b"!T", b"!T\r\n", b"!T!T", b"!P!P*\r\n", b"!T!T!P!P*\r\n"):
+        assert is_reset_progress(ok), ok
+    for err in (b"! Illegal command\r\n", b"!", b"! Maximum allowable Pan position is 14000"):
+        assert not is_reset_progress(err), err
+
+
+def test_line_keeps_accents_of_program_messages():
+    assert line(0.0, "ERRO", "conexão perdida").endswith("[ERRO] - conexão perdida")
+
+
+@pytest.mark.parametrize("cmd,setting", [
+    ("RPS500", True), ("rts500", True), ("PS1200", True), ("PNU-1000", True), ("LU", True),
+    ("FT", True), ("DF", True), ("PP1500", False), ("TP-500", False), ("PO100", False),
+    ("RPS", False), ("PP", False), ("DS", False), ("H", False), ("A", False), ("R", False), ("_1", False)])
+def test_changes_setting(cmd, setting):
+    from commbench.ptu.docklight import changes_setting
+    assert changes_setting(cmd) is setting
+
+
+@pytest.mark.parametrize("content", [
+    '{"format": "pan-tilt-config", "version": 2, "send_sequences": ["PP TP"]}',
+    '{"format": "pan-tilt-config", "version": 2, "send_sequences": {"a": 1}}',
+    '{"format": "pan-tilt-config", "version": 1, "parameters": ["PS"]}',
+    '{"format": "pan-tilt-config", "version": "x"}',
+    '{"format": "pan-tilt-config", "version": 2, "baud": "rápido"}',
+    '["pan-tilt-config"]'])
+def test_damaged_project_raises_valueerror(tmp_path, content):
+    f = tmp_path / "x.ptcfg"
+    f.write_text(content, encoding="utf-8")
+    with pytest.raises(ValueError):
+        Project.load(f)

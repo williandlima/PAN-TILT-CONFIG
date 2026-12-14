@@ -59,15 +59,30 @@ def timestamp(ts: float) -> str:
     return d.strftime("%d/%m/%Y %H:%M:%S.") + f"{d.microsecond // 1000:03d}"
 
 
-def line(ts: float, direction: str, data: bytes, mode: str = "ASCII") -> str:
-    return f"{timestamp(ts)} [{direction}] - {render(data, mode)}"
+def line(ts: float, direction: str, data: bytes | str, mode: str = "ASCII") -> str:
+    """Uma linha da tela. `data` em str é mensagem do programa (ERRO): sai como está,
+    com acentos — só o que passou no barramento é renderizado byte a byte."""
+    body = data if isinstance(data, str) else render(data, mode)
+    return f"{timestamp(ts)} [{direction}] - {body}"
+
+
+_RESET_PROGRESS = re.compile(rb"^\s*(?:![TP])+\*?\s*$")
+
+
+def is_reset_progress(data: bytes) -> bool:
+    """'!T', '!T!P', '!T!T!P!P*'... — o PTU marcando o fim de curso de cada eixo
+    durante o reset. Começa com '!' mas NÃO é erro. Como o reset leva segundos,
+    os pedaços podem chegar separados e sair cada um numa linha."""
+    return bool(_RESET_PROGRESS.match(data))
 
 
 class RxChunker:
     """Quebra a recepção em linhas da tela, guardando os bytes exatos.
 
     A quebra é DEPOIS do <LF> (o <CR><LF> fica visível no fim da linha,
-    como no Docklight). O que chega sem <LF> — o lixo de ligar o PTU, um
+    como no Docklight), ou depois de um <CR> sozinho — <CR> seguido de outro
+    byte que não <LF> também fecha a linha, para duas respostas terminadas só
+    em <CR> não virarem uma. O que chega sem <LF> — o lixo de ligar o PTU, um
     prompt, uma resposta cortada — sai sozinho após `idle_s` sem bytes,
     para nada ficar escondido.
     """
@@ -81,6 +96,10 @@ class RxChunker:
     def feed(self, data: bytes, ts: float) -> list[tuple[float, bytes]]:
         out: list[tuple[float, bytes]] = []
         for b in data:
+            # <CR> no fim do buffer: espera o próximo byte para saber se é <CR><LF>
+            if self._buf and self._buf[-1] == 0x0D and b != 0x0A:
+                out.append((self._ts, bytes(self._buf)))
+                self._buf.clear()
             if not self._buf:
                 self._ts = ts
             self._buf.append(b)
@@ -121,6 +140,22 @@ def valid_value(text: str) -> bool:
 
 def tokens(sequence: str) -> list[str]:
     return [t.upper() for t in re.split(r"[ \r\n]+", sequence) if t]
+
+
+# Comandos que mudam um parâmetro que o DS grava. Movimento (PP/TP/PO/TO),
+# parada, espera e consultas não contam: não há o que "perder" sem DS.
+_NOT_SETTINGS = ("PP", "TP", "PO", "TO")
+_MODE_SETTINGS = {"LU", "LE", "LD", "CI", "CV", "FT", "FV", "EE", "ED", "DF"}
+
+
+def changes_setting(cmd: str) -> bool:
+    """True se `cmd` (um token já aceito pelo PTU com '*') altera configuração."""
+    c = cmd.strip().upper()
+    if c in _MODE_SETTINGS:
+        return True
+    if not any(ch.isdigit() for ch in c) or c.startswith(_NOT_SETTINGS):
+        return False
+    return c[0].isalpha()
 
 
 def needs_confirmation(sequence: str) -> str:

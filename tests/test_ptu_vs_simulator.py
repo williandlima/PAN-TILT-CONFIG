@@ -199,3 +199,56 @@ def test_dialog_buttons_are_in_portuguese(win):
                         | QMessageBox.StandardButton.Cancel)
     assert [box3.button(b).text() for b in (QMessageBox.StandardButton.Save, QMessageBox.StandardButton.Discard,
                                              QMessageBox.StandardButton.Cancel)] == ["Salvar", "Descartar", "Cancelar"]
+
+
+def test_pending_ds_warns_before_stop_and_close(win, monkeypatch):
+    import commbench.ptu.app as ptu_app
+    from PySide6.QtWidgets import QMessageBox
+    _send_and_wait(win, "DS", "*")                          # parte do zero
+    assert not win.pending_ds
+    _send_and_wait(win, "PS1300", "*")
+    assert win.pending_ds and "DS" in win.st_ds.text()
+    asked = []
+    monkeypatch.setattr(ptu_app, "ask", lambda *a, **k: asked.append(a) or QMessageBox.StandardButton.No)
+    win.toggle_connection()                                 # "Não": continua conectado
+    assert asked and win.session.is_open
+    ev = type("Ev", (), {"ignored": False, "ignore": lambda self: setattr(self, "ignored", True)})()
+    win.closeEvent(ev)
+    assert ev.ignored and win.session.is_open
+    monkeypatch.setattr(ptu_app, "ask", lambda *a, **k: QMessageBox.StandardButton.Yes)
+    _send_and_wait(win, "DS", "*")
+    assert not win.pending_ds and win.st_ds.text() == ""
+    _send_and_wait(win, "PP TP", "Tilt")                    # consulta/movimento não pedem DS
+    assert not win.pending_ds
+
+
+def test_log_write_failure_stops_log_without_breaking(win, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    warned = []
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: warned.append(a)))
+    assert win.start_log(str(tmp_path / "PTU-D300E_1_x.txt"))
+
+    class Broken:
+        def write(self, _): raise OSError("pen drive removido")
+        def flush(self): pass
+        def close(self): raise OSError("já era")
+    win.log_file = Broken()
+    _send_and_wait(win, "PP", "position")                   # o tráfego continua aparecendo
+    assert win.log_file is None and not win.log_btn.isChecked()
+    assert "log foi interrompido" in win.term.toPlainText()
+    assert _pump(1, lambda: warned)
+
+
+def test_stopping_log_flushes_partial_line(win, tmp_path):
+    path = tmp_path / "PTU-D300E_2_x.txt"
+    assert win.start_log(str(path))
+    from commbench.core.clock import now
+    win.rx.feed(b"Initializing...", now())                  # chegou sem <CR><LF>
+    win.toggle_log()
+    assert "[RX] - Initializing..." in path.read_text(encoding="utf-8")
+
+
+def test_read_error_message_keeps_accents(win):
+    from commbench.core.clock import now
+    win._add(now(), "ERRO", "Erro de leitura: conexão perdida")
+    assert "[ERRO] - Erro de leitura: conexão perdida" in win.term.toPlainText()

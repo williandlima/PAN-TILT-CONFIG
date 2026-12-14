@@ -34,8 +34,11 @@ def main(root: Path) -> int:
     missing = 0
     for f in files:
         pe = pefile.PE(str(f), fast_load=True)
-        pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"]])
-        for imp in getattr(pe, "DIRECTORY_ENTRY_IMPORT", []):
+        # importações normais E as de carga atrasada (delay-load): uma DLL atrasada
+        # que falte só quebra na primeira chamada, já no Windows do usuário.
+        pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"],
+                                               pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT"]])
+        for imp in [*getattr(pe, "DIRECTORY_ENTRY_IMPORT", []), *getattr(pe, "DIRECTORY_ENTRY_DELAY_IMPORT", [])]:
             dll = imp.dll.decode().lower()
             if dll in present or dll in SYSTEM or dll.startswith(("api-ms-win-", "ext-ms-")):
                 continue

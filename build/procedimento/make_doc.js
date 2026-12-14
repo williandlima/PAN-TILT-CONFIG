@@ -1,6 +1,5 @@
 const fs = require('fs');
 const path = require('path');
-const { imageSize } = (() => { try { return require('image-size'); } catch { return {}; } })();
 const D = require('docx');
 const { Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell, WidthType, AlignmentType,
   ImageRun, Header, Footer, PageNumber, BorderStyle, ShadingType, LevelFormat, VerticalAlign, PageBreak } = D;
