@@ -40,23 +40,26 @@ mesmo a cada push; uma tag `v0.1.0` publica o instalador como release.
 
 ![PAN-TILT CONFIG](src/commbench/assets/pantiltconfig_logo.png)
 
-![Tela](docs/screenshot_pantiltconfig.png)
+![Tela](docs/screenshot_pantiltconfig_v03.png)
 
-Software de **configuração e comando** do pan-tilt por comandos ASCII (DPCL da FLIR),
-com tela no estilo Docklight:
+Software de **configuração e comando** do pan-tilt por comandos ASCII (DPCL da FLIR).
+Opera como o Docklight no procedimento de referência (configuração da velocidade de
+reset RPS/RTS):
 
-- **Sequências de envio** (esquerda): lista de comandos prontos, duplo clique ou F1..F12;
-  criar, editar e remover; salvas junto com a configuração.
-- **Comunicação** (centro): tudo que passa no barramento, em ASCII, TX/RX com hora em ms.
-- **Comando e posição**: lê PP/TP e move em graus (com a resolução PR/TR lida do PTU) ou contagens.
-- **Configuração** (direita): velocidades (PS/TS, PA/TA, PB/TB, PU/TU, PL/TL), limites de
-  usuário (PNU/PXU/TNU/TXU) e modo de limites (LE/LU/LD), modo de controle, respostas,
-  eco e potência. Ler do PTU → editar → Enviar ao PTU (ordem segura + conferência) →
-  **Gravar no PTU (DS)**. Aviso fica na tela enquanto o DS não for feito.
-- **Arquivos `.ptcfg`** (JSON): Nova, Abrir, Salvar, Salvar como; editar e salvar de novo.
+- **Porta**: COM do conversor RS-485, 9600 baud, 8-N-1, sem controle de fluxo
+  (padrão de fábrica). **Iniciar / Parar comunicação.**
+- **Comunicação**: tudo que passa no barramento, no formato do Docklight
+  (`dd/mm/aaaa hh:mm:ss.mmm [TX] - RPS<CR><LF>`), em abas ASCII / HEX / Decimal / Binário.
+- **Teclado**: digite o comando e tecle Enter — vai com `<CR><LF>`.
+- **Sequências de envio**: ▶ ou F1..F12 envia; `?` na sequência = valor digitado na hora
+  (`RPS?`, `PNU? PXU?`). Nova, editar, excluir, reordenar.
+- **GRAVAR NO PTU (DS)** e **PARAR (H / Esc)** sempre à vista. DS, DF e R pedem confirmação.
+- **Log em arquivo** `PTU-D300E_<série>_<data>.txt`, no mesmo formato da tela.
+- **Projeto `.ptcfg`** (JSON): porta + sequências. Novo, Abrir, Salvar, Salvar como.
+  Arquivos da 0.2 abrem com a tabela antiga convertida numa sequência.
 
 ```bash
-python -m commbench.ptu [arquivo.ptcfg]
+python -m commbench.ptu [projeto.ptcfg]
 python build/make_portable.py --ptu        # zip portátil PAN-TILT-CONFIG
 python build/make_logo_ptconfig.py         # regenera a logo
 ```

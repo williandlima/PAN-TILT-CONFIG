@@ -78,7 +78,8 @@ def main() -> None:
 
     for f in (ROOT / "build" / ("portable_ptu" if ptu else "portable")).iterdir():
         shutil.copy2(f, out / f.name)
-    shutil.copytree(ROOT / "examples", out / "exemplos")
+    if not ptu:   # os exemplos usam a sintaxe do CommBench (#dec, %bin, CRC), não a do PAN-TILT CONFIG
+        shutil.copytree(ROOT / "examples", out / "exemplos")
     for f in list(out.glob("*.bat")) + list(out.glob("*.txt")) + list((out / "exemplos").glob("*.txt")):
         f.write_bytes(f.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
 

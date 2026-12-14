@@ -1,4 +1,4 @@
-PAN-TILT CONFIG 0.2.0 - versao PORTATIL para Windows 10/11 (64 bits)
+PAN-TILT CONFIG 0.3.0 - versao PORTATIL para Windows 10/11 (64 bits)
 Configuracao e comando do pan-tilt FLIR PTU-D300E por comandos ASCII
 ====================================================================
 
@@ -8,39 +8,31 @@ Nao precisa instalar nada.
 3. Clique duas vezes em "PAN-TILT CONFIG.bat"
 4. Opcional: "Criar atalho na Area de Trabalho.bat" (atalho com a logo).
 
-CONECTAR
-  Porta = COM do conversor RS-232/RS-485. Baud 9600 (padrao de fabrica).
-  Ethernet/TCP: digite socket://IP:porta no campo Porta.
+COMO O DOCKLIGHT
+  1. Porta = COM do conversor RS-485 (ex.: COM10). 9600, 8-N-1, sem fluxo.
+  2. "Iniciar comunicacao".
+  3. Digite o comando no campo Teclado e tecle Enter (vai com <CR><LF>).
+     Ex.: RTS500 Enter, RPS500 Enter, RTS Enter, RPS Enter.
+     O PTU devolve o eco do comando e a resposta: * = OK, ! = erro.
+  4. "GRAVAR NO PTU (DS)" grava TODOS os parametros em vigor.
+     Depois do *, espere alguns segundos antes de desligar o PTU.
 
-TELA (estilo Docklight)
-  Esquerda : Sequencias de envio. Duplo clique ou F1..F12 envia.
-             + Nova / Editar / Remover. Ficam salvas no arquivo da configuracao.
-             Abaixo: posicao atual e Mover (graus ou contagens).
-  Centro   : Comunicacao - TUDO que passa no barramento, em ASCII, com hora.
-             TX laranja, RX azul, erros (!) vermelho. Campo para digitar comandos.
-  Direita  : Configuracao do pan-tilt.
+SEQUENCIAS DE ENVIO (esquerda)
+  > ou F1..F12 envia. Duplo clique edita. + Nova / Excluir / setas reordenam.
+  Um ? na sequencia e um valor digitado na hora: RPS? -> pergunta o valor.
+  Ficam salvas no projeto (.ptcfg): Arquivo > Novo / Abrir / Salvar / Salvar como.
 
-CONFIGURAR (velocidades, limites, modos)
-  1. "Ler do PTU"          consulta todos os parametros (coluna "Lido do PTU").
-  2. "Usar valores lidos"  copia para a configuracao (ponto de partida).
-  3. Marque os parametros que quer incluir e edite os valores.
-  4. "Enviar ao PTU"       envia na ordem segura e confere lendo de volta.
-                           (diferencas aparecem em vermelho)
-  5. "Gravar no PTU (DS)"  GRAVA na memoria do PTU. Sem o DS, a configuracao
-                           se perde quando o pan-tilt for desligado.
-  Arquivo: Nova / Abrir / Salvar / Salvar como (.ptcfg). Pode abrir, editar
-  e salvar de novo quantas vezes quiser.
+COMUNICACAO (centro)
+  Abas ASCII / HEX / Decimal / Binario. TX laranja, RX azul, erro vermelho.
+  "Log em arquivo": grava tudo em PTU-D300E_<serie>_<data>.txt.
 
-  Valores em CONTAGENS (a unidade do PTU). A coluna "angulo" converte usando a
-  resolucao lida do proprio PTU (PR/TR). Se o PTU estiver com outra resolucao
-  (outro micropasso) do que quando o arquivo foi salvo, o programa avisa.
-
-  Parametros marcados com (amarelo) na dica nao foram confirmados byte a byte
-  no manual da FLIR.
+PROBLEMAS
+  So chega lixo        -> baud errado: tente 19200, 38400, 57600, 115200.
+  Nada chega           -> inverta os fios A/B do RS-485.
+  Valor voltou ao antigo depois de desligar -> faltou o DS.
 
 SEGURANCA
-  Esc ou "PARAR" = H (para os dois eixos) e cancela leitura/envio em andamento.
-  Enviar configuracao e Gravar (DS) pedem confirmacao.
+  Esc ou "PARAR" = H (para os dois eixos). DS, DF e R pedem confirmacao.
 
 Aviso do Windows: por nao ser assinado, o SmartScreen pode perguntar antes de
 executar. Escolha "Mais informacoes > Executar assim mesmo".

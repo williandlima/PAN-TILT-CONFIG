@@ -8,6 +8,7 @@ import os
 import socket
 import subprocess
 import sys
+import re
 import time
 from pathlib import Path
 
@@ -69,10 +70,10 @@ def win(sim_port, tmp_path_factory):
     w.port.setEditText(f"socket://127.0.0.1:{sim_port}")
     w.toggle_connection()
     assert w.session.is_open
+    _pump(1.0, lambda: False)        # deixa passar o que o simulador manda ao conectar
     yield w
     w.session.close()
     w.dirty = False
-    w.ptu_pending_ds = False
     w.close()
 
 
@@ -87,77 +88,100 @@ def _pump(seconds, until):
     return until()
 
 
-def _wait_job(win, seconds=60):
-    assert _pump(seconds, lambda: win.job is None), "operação não terminou"
+def _send_and_wait(win, text, expect, seconds=5):
+    n = len(win.lines)
+    assert win.send_text(text)
+    ok = _pump(seconds, lambda: any(expect in to_ascii(b) for _, d, b in win.lines[n:] if d == "RX"))
+    assert ok, f"{text!r}: não chegou {expect!r}. Recebido: " + \
+        " | ".join(to_ascii(b) for _, d, b in win.lines[n:])
 
 
-def test_read_all_parameters(win):
-    win.read_from_ptu()
-    _wait_job(win)
-    rv = win.read_values
-    assert isinstance(rv["PS"][0], int) and rv["PS"][0] > 0
-    assert rv["L"][0] in ("E", "U", "D")
-    assert rv["PR"][0] and win.tracker.state.pan_res_arcsec == rv["PR"][0]
+from commbench.ptu.docklight import to_ascii  # noqa: E402
 
 
-def test_use_read_values_then_edit_and_send(win, tmp_path):
-    win.use_read_values()
-    assert win.dirty
-    original_ps = win.profile.values["PS"]
-    new_ps = max(100, original_ps // 2)
-    win._editors["PS"].setValue(new_ps)
-    assert win.profile.values["PS"] == new_ps
-    win.send_to_ptu()
-    _wait_job(win)                                   # envio
-    _pump(1, lambda: win.job is not None)
-    _wait_job(win)                                   # releitura de conferência
-    assert win.read_values["PS"][0] == new_ps        # o PTU aceitou o novo valor
-    assert win.ptu_pending_ds
-    assert "não foi gravada" in win.banner.text()
+def test_keyboard_shows_tx_and_rx_in_docklight_format(win):
+    _send_and_wait(win, "PP", "position")
+    text = win.term.toPlainText()
+    assert re.search(r"\d\d/\d\d/\d{4} \d\d:\d\d:\d\d\.\d{3} \[TX\] - PP<CR><LF>", text)
+    assert re.search(r"\[RX\] - \* .*position.*<CR><LF>", text)
 
 
-def test_ds_saves_on_ptu(win):
-    win.save_on_ptu()
-    _wait_job(win)
-    assert not win.ptu_pending_ds
-    assert "Gravado no PTU" in win.banner.text()
+def test_view_modes_redraw_same_traffic(win):
+    _send_and_wait(win, "V", "*")
+    win.tabs.setCurrentIndex(1)          # HEX
+    assert "[TX] - 56 0D 0A" in win.term.toPlainText()
+    win.tabs.setCurrentIndex(0)
+    assert "[TX] - V<CR><LF>" in win.term.toPlainText()
 
 
-def test_save_open_edit_save_again(win, tmp_path):
+def test_sequence_with_parameter_moves_and_position_is_read(win, monkeypatch):
+    from PySide6.QtWidgets import QInputDialog
+    answers = iter([("1500", True)])
+    monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: next(answers)))
+    row = next(i for i, s in enumerate(win.project.sequences) if s["sequence"] == "PP?")
+    assert win.send_sequence(row)
+    assert _pump(3, lambda: "[TX] - PP1500<CR><LF>" in win.term.toPlainText())
+    _send_and_wait(win, "A", "*", seconds=15)      # espera o fim do movimento
+    _send_and_wait(win, "PP TP", "Tilt")
+    assert win.tracker.state.pan_counts == 1500
+    assert "Pan 1500" in win.st_pos.text()
+
+
+def test_cancelled_parameter_sends_nothing(win, monkeypatch):
+    from PySide6.QtWidgets import QInputDialog
+    monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("", False)))
+    before = win.session.tx_bytes
+    row = next(i for i, s in enumerate(win.project.sequences) if s["sequence"] == "PS?")
+    assert not win.send_sequence(row)
+    assert win.session.tx_bytes == before
+
+
+def test_speed_set_and_read_back(win):
+    _send_and_wait(win, "PS1200", "*")
+    _send_and_wait(win, "PS", "1200")
+
+
+def test_ds_button_asks_and_ptu_answers(win, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    asked = []
+    monkeypatch.setattr(QMessageBox, "question",
+                        staticmethod(lambda *a, **k: asked.append(a) or QMessageBox.StandardButton.No))
+    before = win.session.tx_bytes
+    win.ds_btn.click()
+    assert asked and win.session.tx_bytes == before        # "Não": nada saiu
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes))
+    n = len(win.lines)
+    win.ds_btn.click()
+    assert _pump(5, lambda: any(d == "RX" and b.strip() == b"*" for _, d, b in win.lines[n:]))
+    assert any(d == "TX" and b == b"DS\r\n" for _, d, b in win.lines[n:])
+
+
+def test_log_file_in_docklight_format(win, tmp_path):
+    path = tmp_path / "PTU-D300E_12345_20261214.txt"
+    assert win.start_log(str(path))
+    _send_and_wait(win, "TP", "position")
+    win.toggle_log()                                       # fecha
+    text = path.read_text(encoding="utf-8")
+    assert "[TX] - TP<CR><LF>" in text and "[RX] - " in text
+    assert path.read_bytes().count(b"\r\n") >= 2           # arquivo com fim de linha do Windows
+    assert win.settings.value("serial") == "12345"
+
+
+def test_project_new_edit_save_open_edit_save_again(win, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog
     f = tmp_path / "bancada.ptcfg"
-    assert win._write(f)
-    assert not win.dirty and f.exists()
-    win.new_profile()
-    assert win.profile.values == {}
-    win.open_profile(str(f))
-    assert win.profile.values["PS"] == win.read_values["PS"][0]
-    win._editors["TS"].setValue(321)
-    assert win.dirty
-    assert win.save_profile()
-    from commbench.ptu.profile import Profile
-    assert Profile.load(f).values["TS"] == 321
-
-
-def test_command_and_position(win):
-    win.unit.setCurrentText("graus")
-    win.pan_in.setValue(30.0)
-    win.tilt_in.setValue(-15.0)
-    win.move_to()
-    win.send("A")
-    time.sleep(0.1)
-    win.tracker.state.pan_counts = None
-    _pump(30, lambda: False or not any(c == "A" for _, c in win.tracker._pending))
-    win.send("PP TP")
-    assert _pump(5, lambda: win.tracker.state.pan_counts is not None)
-    assert win.tracker.state.pan_deg() == pytest.approx(30.0, abs=0.02)
-    assert "+30.0" in win.pan_lbl.text()
-
-
-def test_sequence_add_and_send(win):
-    from commbench.ptu.app import SequenceDialog
-    n = len(win.profile.sequences)
-    win.profile.sequences.append({"name": "Versão", "command": "V"})
-    win._fill_sequences()
-    win.send_sequence(n)
-    assert _pump(5, lambda: "Version" in win.term.toPlainText())
-    assert SequenceDialog("a", "PP1").values() == {"name": "a", "command": "PP1"}
+    win.new_project()
+    win.project.sequences.append({"name": "Reset 500", "sequence": "RPS500 RTS500"})
+    win._changed(len(win.project.sequences) - 1)
+    assert win.windowTitle().startswith("*")
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: (str(f)[:-6], "")))
+    assert win.save_project()                               # acrescenta .ptcfg sozinho
+    assert f.exists() and not win.dirty
+    win.open_project(str(f))
+    assert win.project.sequences[-1]["sequence"] == "RPS500 RTS500"
+    win.project.sequences[-1]["sequence"] = "RPS400 RTS400"
+    win._changed()
+    assert win.save_project()                               # salva no mesmo arquivo, sem perguntar
+    from commbench.ptu.project import Project
+    assert Project.load(f).sequences[-1]["sequence"] == "RPS400 RTS400"
+    assert Project.load(f).port.startswith("socket://")
