@@ -1,0 +1,43 @@
+CommBench — exemplos para o campo de envio (modo MISTO)
+=======================================================
+
+Formatos (podem ser misturados na mesma linha):
+  "texto"          ASCII entre aspas. Escapes: \r \n \t \0 \\ \" \xHH
+  01 A0 FF         HEX (também 0x01A0FF ou 01A0FF)
+  #255             decimal (1 byte)
+  %10100101        binário (1 byte)
+  ?{nome:tipo}     pede um valor na hora do envio
+                   tipos: u8 i8 u16be u16le i16be i16le u32be u32le i32be i32le hex str
+  ${algoritmo}     checksum de tudo que vem antes
+  ${algoritmo:1..} checksum a partir do byte 1 (pula o STX, por exemplo)
+
+Algoritmos: crc16_modbus crc16_ccitt crc16_xmodem crc16_kermit crc32
+            crc8 crc8_maxim sum8 sum8_2c (LRC) sum16 xor8
+
+Modbus RTU
+----------
+Ler 1 holding register (endereço pedido na hora):
+  01 03 ?{addr:u16be} 00 01 ${crc16_modbus}
+Ler N registros de um escravo qualquer:
+  ?{slave:u8} 03 ?{addr:u16be} ?{qtd:u16be} ${crc16_modbus}
+Escrever 1 registro:
+  01 06 ?{addr:u16be} ?{valor:u16be} ${crc16_modbus}
+
+Comandos AT (modo ASCII + final CR+LF)
+--------------------------------------
+  AT
+  AT+VER?
+  AT+BAUD=?{baud:str}            (no modo MISTO: "AT+BAUD=" ?{baud:str} "\r\n")
+
+Quadro com STX/ETX e checksum só do conteúdo
+--------------------------------------------
+  02 "CMD" ?{valor:u8} ${xor8:1..} 03
+
+Atalhos de teclado
+------------------
+  F5       conectar / desconectar
+  Ctrl+K   inserir comentário no registro
+  Ctrl+L   limpar
+  Ctrl+S   salvar comunicação em texto
+  Ctrl+B   enviar Break
+  ↑ / ↓    histórico de envios

@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "commbench"
+version = "0.1.0"
+description = "Terminal e analisador de comunicação serial/TCP/UDP/HID para ensaios de firmware"
+requires-python = ">=3.11"
+dependencies = [
+    "PySide6>=6.6",
+    "pyserial>=3.5",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pyinstaller>=6.0"]
+
+[project.gui-scripts]
+commbench = "commbench.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+commbench = ["assets/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
