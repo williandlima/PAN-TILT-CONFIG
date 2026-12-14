@@ -58,7 +58,8 @@ def win(sim_port, tmp_path_factory):
     QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope,
                       str(tmp_path_factory.mktemp("ptc_settings")))
     # diálogos de confirmação respondem "Sim" sozinhos no teste
-    QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes)
+    import commbench.ptu.app as ptu_app
+    ptu_app.ask = lambda *a, **k: QMessageBox.StandardButton.Yes
     QMessageBox.warning = staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes)
     app = QApplication.instance() or QApplication([])
     from commbench.gui import theme
@@ -115,9 +116,9 @@ def test_view_modes_redraw_same_traffic(win):
 
 
 def test_sequence_with_parameter_moves_and_position_is_read(win, monkeypatch):
-    from PySide6.QtWidgets import QInputDialog
+    import commbench.ptu.app as ptu_app
     answers = iter([("1500", True)])
-    monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: next(answers)))
+    monkeypatch.setattr(ptu_app, "ask_text", lambda *a, **k: next(answers))
     row = next(i for i, s in enumerate(win.project.sequences) if s["sequence"] == "PP?")
     assert win.send_sequence(row)
     assert _pump(3, lambda: "[TX] - PP1500<CR><LF>" in win.term.toPlainText())
@@ -128,8 +129,8 @@ def test_sequence_with_parameter_moves_and_position_is_read(win, monkeypatch):
 
 
 def test_cancelled_parameter_sends_nothing(win, monkeypatch):
-    from PySide6.QtWidgets import QInputDialog
-    monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("", False)))
+    import commbench.ptu.app as ptu_app
+    monkeypatch.setattr(ptu_app, "ask_text", lambda *a, **k: ("", False))
     before = win.session.tx_bytes
     row = next(i for i, s in enumerate(win.project.sequences) if s["sequence"] == "PS?")
     assert not win.send_sequence(row)
@@ -143,13 +144,13 @@ def test_speed_set_and_read_back(win):
 
 def test_ds_button_asks_and_ptu_answers(win, monkeypatch):
     from PySide6.QtWidgets import QMessageBox
+    import commbench.ptu.app as ptu_app
     asked = []
-    monkeypatch.setattr(QMessageBox, "question",
-                        staticmethod(lambda *a, **k: asked.append(a) or QMessageBox.StandardButton.No))
+    monkeypatch.setattr(ptu_app, "ask", lambda *a, **k: asked.append(a) or QMessageBox.StandardButton.No)
     before = win.session.tx_bytes
     win.ds_btn.click()
     assert asked and win.session.tx_bytes == before        # "Não": nada saiu
-    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes))
+    monkeypatch.setattr(ptu_app, "ask", lambda *a, **k: QMessageBox.StandardButton.Yes)
     n = len(win.lines)
     win.ds_btn.click()
     assert _pump(5, lambda: any(d == "RX" and b.strip() == b"*" for _, d, b in win.lines[n:]))
@@ -185,3 +186,16 @@ def test_project_new_edit_save_open_edit_save_again(win, tmp_path, monkeypatch):
     from commbench.ptu.project import Project
     assert Project.load(f).sequences[-1]["sequence"] == "RPS400 RTS400"
     assert Project.load(f).port.startswith("socket://")
+
+
+def test_dialog_buttons_are_in_portuguese(win):
+    # o zip portátil não leva as traduções do Qt: sem o ajuste saía "Yes/No"
+    from PySide6.QtWidgets import QMessageBox
+    from commbench.ptu.app import question_box
+    box = question_box(win, "t", "x")
+    assert box.button(QMessageBox.StandardButton.Yes).text() == "Sim"
+    assert box.button(QMessageBox.StandardButton.No).text() == "Não"
+    box3 = question_box(win, "t", "x", QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard
+                        | QMessageBox.StandardButton.Cancel)
+    assert [box3.button(b).text() for b in (QMessageBox.StandardButton.Save, QMessageBox.StandardButton.Discard,
+                                             QMessageBox.StandardButton.Cancel)] == ["Salvar", "Descartar", "Cancelar"]

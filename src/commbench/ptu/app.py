@@ -43,6 +43,37 @@ FILE_FILTER = f"Projeto PAN-TILT CONFIG (*{EXT});;Todos os arquivos (*)"
 MAX_LINES = 20000          # histórico guardado para trocar ASCII/HEX/... sem perder nada
 
 
+# O zip portátil não leva as traduções do Qt: sem isto os botões saem em
+# inglês ("Yes/No", "Cancel"). Os textos ficam em português aqui mesmo.
+_PT = {QMessageBox.StandardButton.Yes: "Sim", QMessageBox.StandardButton.No: "Não",
+       QMessageBox.StandardButton.Save: "Salvar", QMessageBox.StandardButton.Discard: "Descartar",
+       QMessageBox.StandardButton.Cancel: "Cancelar", QMessageBox.StandardButton.Ok: "OK"}
+_YES_NO = QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+
+
+def question_box(parent, title: str, text: str, buttons=_YES_NO) -> QMessageBox:
+    box = QMessageBox(QMessageBox.Icon.Question, title, text, buttons, parent)
+    for code, label in _PT.items():
+        if box.button(code) is not None:
+            box.button(code).setText(label)
+    return box
+
+
+def ask(parent, title: str, text: str, buttons=_YES_NO) -> QMessageBox.StandardButton:
+    """Pergunta com botões em português. Devolve o botão escolhido."""
+    return QMessageBox.StandardButton(question_box(parent, title, text, buttons).exec())
+
+
+def ask_text(parent, title: str, label: str) -> tuple[str, bool]:
+    dlg = QInputDialog(parent)
+    dlg.setWindowTitle(title)
+    dlg.setLabelText(label)
+    dlg.setOkButtonText("OK")
+    dlg.setCancelButtonText("Cancelar")
+    ok = dlg.exec() == QDialog.DialogCode.Accepted
+    return dlg.textValue(), ok
+
+
 class SequenceDialog(QDialog):
     def __init__(self, name: str = "", sequence: str = "", parent=None) -> None:
         super().__init__(parent)
@@ -60,6 +91,7 @@ class SequenceDialog(QDialog):
         hint.setStyleSheet(f"color:{theme.MUTED}")
         form.addRow(hint)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        bb.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
         bb.accepted.connect(self._accept)
         bb.rejected.connect(self.reject)
         form.addRow(bb)
@@ -318,7 +350,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, APP_NAME, "Só caracteres ASCII podem ser enviados.")
             return False
         warn = needs_confirmation(text)
-        if warn and QMessageBox.question(self, f"Enviar {text}?", warn) != QMessageBox.StandardButton.Yes:
+        if warn and ask(self, f"Enviar {text}?", warn) != QMessageBox.StandardButton.Yes:
             return False
         try:
             self.session.send(payload)
@@ -359,7 +391,7 @@ class MainWindow(QMainWindow):
         for k in range(n):
             which = f"{k + 1}º '?' de {n}" if n > 1 else "'?'"
             while True:
-                val, ok = QInputDialog.getText(self, "Valor", f"{seq['name']}\n\n{text}\n\nValor do {which}:")
+                val, ok = ask_text(self, "Valor", f"{seq['name']}\n\n{text}\n\nValor do {which}:")
                 if not ok:
                     return False
                 if valid_value(val.strip()):
@@ -393,7 +425,7 @@ class MainWindow(QMainWindow):
         if row < 0:
             return
         name = self.project.sequences[row]["name"]
-        if QMessageBox.question(self, APP_NAME, f"Excluir a sequência '{name}'?") == QMessageBox.StandardButton.Yes:
+        if ask(self, APP_NAME, f"Excluir a sequência '{name}'?") == QMessageBox.StandardButton.Yes:
             del self.project.sequences[row]
             self._changed(min(row, len(self.project.sequences) - 1))
 
@@ -417,7 +449,7 @@ class MainWindow(QMainWindow):
     def _confirm_discard(self) -> bool:
         if not self.dirty:
             return True
-        ans = QMessageBox.question(
+        ans = ask(
             self, APP_NAME, "O projeto tem alterações não salvas. Salvar agora?",
             QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard
             | QMessageBox.StandardButton.Cancel)
