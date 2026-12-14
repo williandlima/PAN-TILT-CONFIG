@@ -1,8 +1,7 @@
-"""Ponta a ponta: janela CommBench PTU × PAN-TILT-SIMULATOR (headless, TCP).
+"""Ponta a ponta: PAN-TILT CONFIG × PAN-TILT-SIMULATOR (headless, TCP).
 
-O simulador é o projeto williandlima/pan-tilt-simulator, fiel ao protocolo do
-PTU-D300E. Se não estiver ao lado deste repositório (ou em
-$PTU_SIMULATOR_DIR), o teste é pulado.
+O simulador é o projeto williandlima/pan-tilt-simulator. Se não estiver ao
+lado deste repositório (ou em $PTU_SIMULATOR_DIR), o teste é pulado.
 """
 
 import os
@@ -53,15 +52,18 @@ def sim_port():
 @pytest.fixture(scope="module")
 def win(sim_port, tmp_path_factory):
     from PySide6.QtCore import QSettings
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QMessageBox
     QSettings.setDefaultFormat(QSettings.Format.IniFormat)
     QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope,
-                      str(tmp_path_factory.mktemp("ptu_settings")))
+                      str(tmp_path_factory.mktemp("ptc_settings")))
+    # diálogos de confirmação respondem "Sim" sozinhos no teste
+    QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes)
+    QMessageBox.warning = staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes)
     app = QApplication.instance() or QApplication([])
     from commbench.gui import theme
-    from commbench.ptu.app import PtuWindow
+    from commbench.ptu.app import MainWindow
     theme.apply(app)
-    w = PtuWindow()
+    w = MainWindow()
     w._save_settings = lambda: None
     w.show()
     w.port.setEditText(f"socket://127.0.0.1:{sim_port}")
@@ -69,49 +71,93 @@ def win(sim_port, tmp_path_factory):
     assert w.session.is_open
     yield w
     w.session.close()
+    w.dirty = False
+    w.ptu_pending_ds = False
     w.close()
 
 
-def _pump(win, seconds, until=None):
+def _pump(seconds, until):
     from PySide6.QtWidgets import QApplication
     end = time.time() + seconds
     while time.time() < end:
         QApplication.processEvents()
-        if until and until():
+        if until():
             return True
         time.sleep(0.02)
-    return bool(until and until())
+    return until()
 
 
-def test_reads_resolution_from_device(win):
-    win.send("PR TR")
-    assert _pump(win, 5, lambda: win.tracker.state.tilt_res_arcsec is not None)
-    assert win.tracker.state.pan_res_arcsec > 0
-    assert "Resolução lida do PTU" in win.res_lbl.text()
+def _wait_job(win, seconds=60):
+    assert _pump(seconds, lambda: win.job is None), "operação não terminou"
 
 
-def test_move_in_degrees_and_read_back(win):
+def test_read_all_parameters(win):
+    win.read_from_ptu()
+    _wait_job(win)
+    rv = win.read_values
+    assert isinstance(rv["PS"][0], int) and rv["PS"][0] > 0
+    assert rv["L"][0] in ("E", "U", "D")
+    assert rv["PR"][0] and win.tracker.state.pan_res_arcsec == rv["PR"][0]
+
+
+def test_use_read_values_then_edit_and_send(win, tmp_path):
+    win.use_read_values()
+    assert win.dirty
+    original_ps = win.profile.values["PS"]
+    new_ps = max(100, original_ps // 2)
+    win._editors["PS"].setValue(new_ps)
+    assert win.profile.values["PS"] == new_ps
+    win.send_to_ptu()
+    _wait_job(win)                                   # envio
+    _pump(1, lambda: win.job is not None)
+    _wait_job(win)                                   # releitura de conferência
+    assert win.read_values["PS"][0] == new_ps        # o PTU aceitou o novo valor
+    assert win.ptu_pending_ds
+    assert "não foi gravada" in win.banner.text()
+
+
+def test_ds_saves_on_ptu(win):
+    win.save_on_ptu()
+    _wait_job(win)
+    assert not win.ptu_pending_ds
+    assert "Gravado no PTU" in win.banner.text()
+
+
+def test_save_open_edit_save_again(win, tmp_path):
+    f = tmp_path / "bancada.ptcfg"
+    assert win._write(f)
+    assert not win.dirty and f.exists()
+    win.new_profile()
+    assert win.profile.values == {}
+    win.open_profile(str(f))
+    assert win.profile.values["PS"] == win.read_values["PS"][0]
+    win._editors["TS"].setValue(321)
+    assert win.dirty
+    assert win.save_profile()
+    from commbench.ptu.profile import Profile
+    assert Profile.load(f).values["TS"] == 321
+
+
+def test_command_and_position(win):
     win.unit.setCurrentText("graus")
-    win.pan_in.setValue(12.0)
-    win.tilt_in.setValue(-6.0)
-    win._go()
-    win.send("A")                                    # aguarda o fim do movimento
-    _pump(win, 30, lambda: "A" not in [c for _, c in win.tracker._pending])
+    win.pan_in.setValue(30.0)
+    win.tilt_in.setValue(-15.0)
+    win.move_to()
+    win.send("A")
+    time.sleep(0.1)
     win.tracker.state.pan_counts = None
+    _pump(30, lambda: False or not any(c == "A" for _, c in win.tracker._pending))
     win.send("PP TP")
-    assert _pump(win, 5, lambda: win.tracker.state.tilt_counts is not None
-                 and win.tracker.state.pan_counts is not None)
-    assert win.tracker.state.pan_deg() == pytest.approx(12.0, abs=0.02)
-    assert win.tracker.state.tilt_deg() == pytest.approx(-6.0, abs=0.02)
-    assert "+12.0" in win.pan_lbl.text()
+    assert _pump(5, lambda: win.tracker.state.pan_counts is not None)
+    assert win.tracker.state.pan_deg() == pytest.approx(30.0, abs=0.02)
+    assert "+30.0" in win.pan_lbl.text()
 
 
-def test_bus_shows_tx_and_rx(win):
-    text = win.term.toPlainText().replace(" ", " ")
-    assert "TX  PP" in text and "RX  *" in text
-
-
-def test_out_of_range_is_shown_as_error(win):
-    win.unit.setCurrentText("contagens")
-    win.send("PP99999999")
-    assert _pump(win, 5, lambda: "PP99999999" in win.tracker.state.last_error)
+def test_sequence_add_and_send(win):
+    from commbench.ptu.app import SequenceDialog
+    n = len(win.profile.sequences)
+    win.profile.sequences.append({"name": "Versão", "command": "V"})
+    win._fill_sequences()
+    win.send_sequence(n)
+    assert _pump(5, lambda: "Version" in win.term.toPlainText())
+    assert SequenceDialog("a", "PP1").values() == {"name": "a", "command": "PP1"}

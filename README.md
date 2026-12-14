@@ -36,23 +36,33 @@ autoteste do executável (envio e recepção em loopback) e produz
 Com o projeto no GitHub, o workflow `.github/workflows/build-windows.yml` faz o
 mesmo a cada push; uma tag `v0.1.0` publica o instalador como release.
 
-## CommBench PTU — versão simples para o FLIR PTU-D300E
+## PAN-TILT CONFIG — configuração e comando do FLIR PTU-D300E
 
-![CommBench PTU](docs/screenshot_ptu.png)
+![PAN-TILT CONFIG](src/commbench/assets/pantiltconfig_logo.png)
 
-Terminal ASCII: mostra tudo que passa no barramento (TX laranja, RX azul,
-erros `!` em vermelho, hora em ms) e tem um painel com os comandos mais usados
-do PTU (posição em contagens ou graus, velocidade, aceleração, limites, modo,
-reset, salvar/restaurar padrões, seleção de unidade RS-485). Graus só depois de
-ler `PR`/`TR` do próprio equipamento: nenhuma resolução fica fixa no código.
+![Tela](docs/screenshot_pantiltconfig.png)
+
+Software de **configuração e comando** do pan-tilt por comandos ASCII (DPCL da FLIR),
+com tela no estilo Docklight:
+
+- **Sequências de envio** (esquerda): lista de comandos prontos, duplo clique ou F1..F12;
+  criar, editar e remover; salvas junto com a configuração.
+- **Comunicação** (centro): tudo que passa no barramento, em ASCII, TX/RX com hora em ms.
+- **Comando e posição**: lê PP/TP e move em graus (com a resolução PR/TR lida do PTU) ou contagens.
+- **Configuração** (direita): velocidades (PS/TS, PA/TA, PB/TB, PU/TU, PL/TL), limites de
+  usuário (PNU/PXU/TNU/TXU) e modo de limites (LE/LU/LD), modo de controle, respostas,
+  eco e potência. Ler do PTU → editar → Enviar ao PTU (ordem segura + conferência) →
+  **Gravar no PTU (DS)**. Aviso fica na tela enquanto o DS não for feito.
+- **Arquivos `.ptcfg`** (JSON): Nova, Abrir, Salvar, Salvar como; editar e salvar de novo.
 
 ```bash
-python -m commbench.ptu
-python build/make_portable.py --ptu     # zip portátil só com a versão PTU
+python -m commbench.ptu [arquivo.ptcfg]
+python build/make_portable.py --ptu        # zip portátil PAN-TILT-CONFIG
+python build/make_logo_ptconfig.py         # regenera a logo
 ```
 
-Testada de ponta a ponta contra o PAN-TILT-SIMULATOR
-(`tests/test_ptu_vs_simulator.py`, roda se o simulador estiver em `../pan-tilt-simulator`).
+Testado de ponta a ponta contra o PAN-TILT-SIMULATOR (`tests/test_ptu_vs_simulator.py`,
+roda se o simulador estiver em `../pan-tilt-simulator`).
 
 ## Versão portátil (sem instalar)
 

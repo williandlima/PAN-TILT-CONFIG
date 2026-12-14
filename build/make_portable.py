@@ -4,7 +4,7 @@ Não compila nada: junta o Python oficial para Windows (pacote "python" do NuGet
 publicado pela Python Software Foundation), as wheels win_amd64 do PyPI e o código.
 
 Uso:  python build/make_portable.py            -> dist/CommBench-<versão>-portatil-win64.zip
-      python build/make_portable.py --ptu      -> dist/CommBench-PTU-<versão>-portatil-win64.zip
+      python build/make_portable.py --ptu      -> dist/PAN-TILT-CONFIG-<versão>-portatil-win64.zip
 """
 
 import shutil
@@ -34,8 +34,12 @@ def rm(base: Path, pattern: str) -> None:
 
 def main() -> None:
     ptu = "--ptu" in sys.argv[1:]
-    name = "CommBench-PTU" if ptu else "CommBench"
+    name = "PAN-TILT-CONFIG" if ptu else "CommBench"
     version = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
+    if ptu:   # o PAN-TILT CONFIG tem versão própria
+        import re
+        version = re.search(r'APP_VERSION = "([^"]+)"',
+                            (ROOT / "src/commbench/ptu/app.py").read_text(encoding="utf-8")).group(1)
     cache = ROOT / "build" / "work" / "portable_cache"
     out = ROOT / "build" / "work" / name
     dist = ROOT / "dist"

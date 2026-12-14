@@ -1,32 +1,46 @@
-CommBench PTU 0.1.0 - versao PORTATIL para Windows 10/11 (64 bits)
-Terminal ASCII simples para comandar e configurar o FLIR PTU-D300E
-==================================================================
+PAN-TILT CONFIG 0.2.0 - versao PORTATIL para Windows 10/11 (64 bits)
+Configuracao e comando do pan-tilt FLIR PTU-D300E por comandos ASCII
+====================================================================
 
 Nao precisa instalar nada.
-
-1. Descompacte numa pasta sua, por exemplo C:\CommBenchPTU
+1. Descompacte numa pasta sua, por exemplo C:\PAN-TILT CONFIG
 2. Rode "Autoteste.bat" uma vez (deve aparecer AUTOTESTE OK).
-3. Clique duas vezes em  "CommBench PTU.bat"
-4. Opcional: "Criar atalho na Area de Trabalho.bat"
+3. Clique duas vezes em "PAN-TILT CONFIG.bat"
+4. Opcional: "Criar atalho na Area de Trabalho.bat" (atalho com a logo).
 
-Uso:
-- Porta: a COM do conversor RS-232/RS-485.  Baud: 9600 (padrao de fabrica).
-  Para Ethernet/TCP digite  socket://IP:porta  no campo Porta.
-- A janela "Barramento" mostra TUDO que passa na linha: o que voce envia (TX,
-  laranja) e tudo que chega (RX, azul), em texto ASCII, com hora em ms.
-  Bytes nao imprimiveis aparecem como <XX>. Respostas de erro (!) em vermelho.
-- Digite comandos ASCII no campo de baixo e Enter. Final padrao: espaco
-  (o PTU aceita espaco, CR ou LF). Varios comandos por linha: PP1000 TP-500
-- Painel da direita: botoes para os comandos mais usados (passe o mouse para
-  ver o comando enviado).
-- GRAUS: clique em "Ler resolucao" (PR/TR). O programa NAO assume resolucao
-  fixa: ela depende do modelo (Standard/EX) e do micropasso, e e lida do
-  proprio equipamento.
-- Esc = PARAR (H).  F5 = conectar.  Ctrl+L limpa.  Ctrl+S salva o log.
-- Reset (R), Sem limites (LD), Salvar padroes (DS) e Padrao de fabrica (DF)
-  pedem confirmacao.
+CONECTAR
+  Porta = COM do conversor RS-232/RS-485. Baud 9600 (padrao de fabrica).
+  Ethernet/TCP: digite socket://IP:porta no campo Porta.
 
-Rede RS-485 com varios PTUs: escolha o numero e "Selecionar unidade" (_n).
+TELA (estilo Docklight)
+  Esquerda : Sequencias de envio. Duplo clique ou F1..F12 envia.
+             + Nova / Editar / Remover. Ficam salvas no arquivo da configuracao.
+             Abaixo: posicao atual e Mover (graus ou contagens).
+  Centro   : Comunicacao - TUDO que passa no barramento, em ASCII, com hora.
+             TX laranja, RX azul, erros (!) vermelho. Campo para digitar comandos.
+  Direita  : Configuracao do pan-tilt.
+
+CONFIGURAR (velocidades, limites, modos)
+  1. "Ler do PTU"          consulta todos os parametros (coluna "Lido do PTU").
+  2. "Usar valores lidos"  copia para a configuracao (ponto de partida).
+  3. Marque os parametros que quer incluir e edite os valores.
+  4. "Enviar ao PTU"       envia na ordem segura e confere lendo de volta.
+                           (diferencas aparecem em vermelho)
+  5. "Gravar no PTU (DS)"  GRAVA na memoria do PTU. Sem o DS, a configuracao
+                           se perde quando o pan-tilt for desligado.
+  Arquivo: Nova / Abrir / Salvar / Salvar como (.ptcfg). Pode abrir, editar
+  e salvar de novo quantas vezes quiser.
+
+  Valores em CONTAGENS (a unidade do PTU). A coluna "angulo" converte usando a
+  resolucao lida do proprio PTU (PR/TR). Se o PTU estiver com outra resolucao
+  (outro micropasso) do que quando o arquivo foi salvo, o programa avisa.
+
+  Parametros marcados com (amarelo) na dica nao foram confirmados byte a byte
+  no manual da FLIR.
+
+SEGURANCA
+  Esc ou "PARAR" = H (para os dois eixos) e cancela leitura/envio em andamento.
+  Enviar configuracao e Gravar (DS) pedem confirmacao.
 
 Aviso do Windows: por nao ser assinado, o SmartScreen pode perguntar antes de
 executar. Escolha "Mais informacoes > Executar assim mesmo".
