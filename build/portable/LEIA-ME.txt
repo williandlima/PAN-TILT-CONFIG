@@ -1,0 +1,25 @@
+CommBench 0.1.0 - versao PORTATIL para Windows 10/11 (64 bits)
+==============================================================
+
+Nao precisa instalar nada (Python e bibliotecas ja estao dentro da pasta).
+
+1. Descompacte o .zip numa pasta sua, por exemplo C:\CommBench
+   (evite rodar de dentro do .zip, e evite C:\Program Files).
+2. Clique duas vezes em  CommBench.bat
+3. Opcional: "Criar atalho na Area de Trabalho.bat" cria atalhos com icone
+   na Area de Trabalho e no Menu Iniciar.
+4. Se algo nao abrir, rode "Autoteste.bat" e me envie o que aparecer.
+
+Teste sem hardware: no campo Porta digite  loop://  e clique Conectar.
+Tudo que for enviado volta como recebido (eco).
+
+Exemplos de sequencias (Modbus, AT, CRC): pasta "exemplos".
+
+Atalhos: F5 conecta/desconecta, Ctrl+K comentario, Ctrl+L limpa,
+         Ctrl+S salva em texto, Ctrl+B Break, setas = historico.
+
+Aviso do Windows: por nao ser assinado, o SmartScreen ou o antivirus podem
+perguntar antes de executar os .bat. Escolha "Mais informacoes > Executar assim mesmo".
+
+Para remover: apague a pasta (e os atalhos, se criou). As preferencias ficam em
+HKEY_CURRENT_USER\Software\CommBench.

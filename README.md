@@ -36,6 +36,16 @@ autoteste do executável (envio e recepção em loopback) e produz
 Com o projeto no GitHub, o workflow `.github/workflows/build-windows.yml` faz o
 mesmo a cada push; uma tag `v0.1.0` publica o instalador como release.
 
+## Versão portátil (sem instalar)
+
+```bash
+python build/make_portable.py
+```
+
+Gera `dist/CommBench-<versão>-portatil-win64.zip` (roda em qualquer SO; junta o
+Python oficial para Windows e as bibliotecas). No Windows: descompactar e clicar
+em `CommBench.bat`. `Autoteste.bat` verifica se tudo funciona.
+
 ## Desenvolvimento
 
 ```bash
