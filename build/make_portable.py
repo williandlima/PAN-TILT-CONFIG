@@ -32,6 +32,36 @@ def rm(base: Path, pattern: str) -> None:
         shutil.rmtree(p) if p.is_dir() else p.unlink()
 
 
+# O PAN-TILT CONFIG só usa QtCore/QtGui/QtWidgets. Manter só o que esses
+# módulos carregam deixa o zip abaixo de 32 MB (limite para publicar o link
+# de download). As dependências de cada DLL são conferidas por
+# build/check_pe_deps.py — não dá para "ver se abre" no Windows daqui.
+_KEEP_BIN = {"qt6core.dll", "qt6gui.dll", "qt6widgets.dll", "qtcore.pyd", "qtgui.pyd",
+             "qtwidgets.pyd", "pyside6.abi3.dll", "shiboken6.abi3.dll", "msvcp140.dll",
+             "msvcp140_1.dll", "msvcp140_2.dll", "vcruntime140.dll", "vcruntime140_1.dll",
+             "concrt140.dll", "vcamp140.dll", "vccorlib140.dll", "msvcp140_atomic_wait.dll",
+             "msvcp140_codecvt_ids.dll"}
+_KEEP_PLUGINS = {"platforms/qwindows.dll", "styles/qmodernwindowsstyle.dll",
+                 "imageformats/qico.dll"}
+
+
+def slim_pyside(pyside: Path) -> None:
+    for d in ("qml", "resources", "translations", "metatypes", "include", "typesystems",
+              "scripts", "glue", "doc", "examples"):
+        rm(pyside, d)
+    for f in pyside.rglob("*"):
+        if not f.is_file():
+            continue
+        rel = f.relative_to(pyside).as_posix().lower()
+        if rel.startswith("plugins/"):
+            if rel[len("plugins/"):] not in _KEEP_PLUGINS:
+                f.unlink()
+        elif f.suffix.lower() in (".dll", ".pyd", ".exe") and f.name.lower() not in _KEEP_BIN:
+            f.unlink()
+        elif f.suffix.lower() == ".pyi":
+            f.unlink()
+
+
 def main() -> None:
     ptu = "--ptu" in sys.argv[1:]
     name = "PAN-TILT-CONFIG" if ptu else "CommBench"
@@ -75,6 +105,8 @@ def main() -> None:
         rm(site / "PySide6", pat)
     for pat in PRUNE_RUNTIME:
         rm(runtime, pat)
+    if ptu:
+        slim_pyside(site / "PySide6")
 
     for f in (ROOT / "build" / ("portable_ptu" if ptu else "portable")).iterdir():
         shutil.copy2(f, out / f.name)
