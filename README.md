@@ -36,6 +36,24 @@ autoteste do executável (envio e recepção em loopback) e produz
 Com o projeto no GitHub, o workflow `.github/workflows/build-windows.yml` faz o
 mesmo a cada push; uma tag `v0.1.0` publica o instalador como release.
 
+## CommBench PTU — versão simples para o FLIR PTU-D300E
+
+![CommBench PTU](docs/screenshot_ptu.png)
+
+Terminal ASCII: mostra tudo que passa no barramento (TX laranja, RX azul,
+erros `!` em vermelho, hora em ms) e tem um painel com os comandos mais usados
+do PTU (posição em contagens ou graus, velocidade, aceleração, limites, modo,
+reset, salvar/restaurar padrões, seleção de unidade RS-485). Graus só depois de
+ler `PR`/`TR` do próprio equipamento: nenhuma resolução fica fixa no código.
+
+```bash
+python -m commbench.ptu
+python build/make_portable.py --ptu     # zip portátil só com a versão PTU
+```
+
+Testada de ponta a ponta contra o PAN-TILT-SIMULATOR
+(`tests/test_ptu_vs_simulator.py`, roda se o simulador estiver em `../pan-tilt-simulator`).
+
 ## Versão portátil (sem instalar)
 
 ```bash

@@ -1,0 +1,156 @@
+"""Leitura do tráfego ASCII do PTU (DPCL) — sem Qt, testável.
+
+Regras do protocolo usadas aqui (as mesmas validadas no PAN-TILT-SIMULATOR e
+no PAN-TILT-COMMANDER, ver docs/PROTOCOL.md daqueles projetos):
+
+- comando: ASCII terminado em espaço, CR ou LF; vários por linha ("PP TP ");
+- resposta de sucesso começa com '*', de erro com '!';
+- modo terso: "* 1000"; modo verboso: "* Current Pan position is 1000";
+- com eco ligado (EE, padrão de fábrica) o comando volta antes da resposta;
+- PR/TR devolvem a resolução em SEGUNDOS DE ARCO por contagem. Nenhuma
+  resolução é fixada neste código: graus só aparecem depois de ler PR/TR
+  do próprio equipamento (o valor depende do modelo e do micropasso).
+"""
+
+import re
+import time
+from collections import deque
+from dataclasses import dataclass, field
+
+_NUMBER = re.compile(r"[-+]?\d+(?:\.\d+)?")
+
+
+class LineAssembler:
+    """Junta bytes recebidos em linhas de texto (CR, LF ou CRLF).
+
+    Texto sem fim de linha (prompt, resposta incompleta) sai depois de
+    `idle_s` sem bytes novos, para nada ficar escondido.
+    """
+
+    def __init__(self, idle_s: float = 0.3) -> None:
+        self.idle_s = idle_s
+        self._buf = bytearray()
+        self._ts = 0.0
+        self._last = 0.0
+        self._skip_lf = False
+
+    def feed(self, data: bytes, ts: float) -> list[tuple[float, bytes]]:
+        out: list[tuple[float, bytes]] = []
+        for b in data:
+            if self._skip_lf and b == 0x0A:      # LF logo após CR: mesmo fim de linha
+                self._skip_lf = False
+                continue
+            self._skip_lf = False
+            if b in (0x0D, 0x0A):
+                out.append((self._ts or ts, bytes(self._buf)))
+                self._buf.clear()
+                self._ts = 0.0
+                self._skip_lf = b == 0x0D
+                continue
+            if not self._buf:
+                self._ts = ts
+            self._buf.append(b)
+        self._last = time.monotonic()
+        return out
+
+    def flush_idle(self) -> list[tuple[float, bytes]]:
+        if self._buf and time.monotonic() - self._last >= self.idle_s:
+            line = (self._ts, bytes(self._buf))
+            self._buf.clear()
+            self._ts = 0.0
+            return [line]
+        return []
+
+
+def to_text(data: bytes) -> str:
+    """ASCII legível; o que não for imprimível aparece como <XX>."""
+    return "".join(chr(b) if 0x20 <= b < 0x7F else f"<{b:02X}>" for b in data)
+
+
+def split_commands(text: str) -> list[str]:
+    """'PP1000 TP-500' -> ['PP1000', 'TP-500'] (o terminador é o espaço)."""
+    return [t for t in re.split(r"[ \r\n]+", text) if t]
+
+
+def last_number(line: str) -> float | None:
+    nums = _NUMBER.findall(line)
+    return float(nums[-1]) if nums else None
+
+
+@dataclass
+class PtuState:
+    pan_counts: int | None = None
+    tilt_counts: int | None = None
+    pan_res_arcsec: float | None = None     # lido de PR
+    tilt_res_arcsec: float | None = None    # lido de TR
+    values: dict[str, str] = field(default_factory=dict)   # última resposta de cada consulta
+    last_error: str = ""
+
+    def pan_deg(self) -> float | None:
+        if self.pan_counts is None or not self.pan_res_arcsec:
+            return None
+        return self.pan_counts * self.pan_res_arcsec / 3600.0
+
+    def tilt_deg(self) -> float | None:
+        if self.tilt_counts is None or not self.tilt_res_arcsec:
+            return None
+        return self.tilt_counts * self.tilt_res_arcsec / 3600.0
+
+    def deg_to_counts(self, axis: str, degrees: float) -> int:
+        res = self.pan_res_arcsec if axis == "P" else self.tilt_res_arcsec
+        if not res:
+            raise ValueError("Resolução desconhecida: leia PR/TR do equipamento primeiro")
+        return round(degrees * 3600.0 / res)
+
+
+class ResponseTracker:
+    """Casa cada resposta ('*'/'!') com o comando que a pediu, na ordem.
+
+    O enlace DPCL é um comando → uma resposta, em ordem. Se algo se perder
+    (outro mestre no barramento, ruído), as pendências vencem em `stale_s`
+    para o casamento não ficar torto para sempre.
+    """
+
+    def __init__(self, stale_s: float = 3.0) -> None:
+        self.state = PtuState()
+        self._pending: deque[tuple[float, str]] = deque()
+        self.stale_s = stale_s
+
+    def sent(self, text: str) -> None:
+        now = time.monotonic()
+        for cmd in split_commands(text):
+            self._pending.append((now, cmd.upper()))
+
+    def received(self, line: str) -> str | None:
+        """Processa uma linha recebida. Devolve o comando casado (ou None)."""
+        s = line.strip()
+        if not s or s[0] not in "*!":
+            return None                       # eco do comando ou texto livre
+        now = time.monotonic()
+        while self._pending and now - self._pending[0][0] > self.stale_s:
+            self._pending.popleft()
+        if not self._pending:
+            return None
+        _, cmd = self._pending.popleft()
+        self._apply(cmd, s)
+        return cmd
+
+    def _apply(self, cmd: str, resp: str) -> None:
+        st = self.state
+        if resp.startswith("!") and cmd != "R":
+            st.last_error = f"{cmd}: {resp}"
+            return
+        value = last_number(resp)
+        is_query = not any(ch.isdigit() for ch in cmd) and cmd[-1:] not in ("-",)
+        if is_query and resp.strip() != "*":
+            st.values[cmd] = resp.lstrip("*! ").strip()
+        if value is None or not is_query:
+            return
+        if cmd == "PP":
+            st.pan_counts = int(value)
+        elif cmd == "TP":
+            st.tilt_counts = int(value)
+        elif cmd == "PR":
+            st.pan_res_arcsec = value
+        elif cmd == "TR":
+            st.tilt_res_arcsec = value

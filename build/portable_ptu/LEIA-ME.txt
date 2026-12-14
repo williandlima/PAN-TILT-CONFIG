@@ -1,0 +1,32 @@
+CommBench PTU 0.1.0 - versao PORTATIL para Windows 10/11 (64 bits)
+Terminal ASCII simples para comandar e configurar o FLIR PTU-D300E
+==================================================================
+
+Nao precisa instalar nada.
+
+1. Descompacte numa pasta sua, por exemplo C:\CommBenchPTU
+2. Rode "Autoteste.bat" uma vez (deve aparecer AUTOTESTE OK).
+3. Clique duas vezes em  "CommBench PTU.bat"
+4. Opcional: "Criar atalho na Area de Trabalho.bat"
+
+Uso:
+- Porta: a COM do conversor RS-232/RS-485.  Baud: 9600 (padrao de fabrica).
+  Para Ethernet/TCP digite  socket://IP:porta  no campo Porta.
+- A janela "Barramento" mostra TUDO que passa na linha: o que voce envia (TX,
+  laranja) e tudo que chega (RX, azul), em texto ASCII, com hora em ms.
+  Bytes nao imprimiveis aparecem como <XX>. Respostas de erro (!) em vermelho.
+- Digite comandos ASCII no campo de baixo e Enter. Final padrao: espaco
+  (o PTU aceita espaco, CR ou LF). Varios comandos por linha: PP1000 TP-500
+- Painel da direita: botoes para os comandos mais usados (passe o mouse para
+  ver o comando enviado).
+- GRAUS: clique em "Ler resolucao" (PR/TR). O programa NAO assume resolucao
+  fixa: ela depende do modelo (Standard/EX) e do micropasso, e e lida do
+  proprio equipamento.
+- Esc = PARAR (H).  F5 = conectar.  Ctrl+L limpa.  Ctrl+S salva o log.
+- Reset (R), Sem limites (LD), Salvar padroes (DS) e Padrao de fabrica (DF)
+  pedem confirmacao.
+
+Rede RS-485 com varios PTUs: escolha o numero e "Selecionar unidade" (_n).
+
+Aviso do Windows: por nao ser assinado, o SmartScreen pode perguntar antes de
+executar. Escolha "Mais informacoes > Executar assim mesmo".
