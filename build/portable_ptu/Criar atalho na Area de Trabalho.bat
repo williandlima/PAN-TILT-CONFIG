@@ -1,5 +1,6 @@
 @echo off
 rem Cria um atalho com icone na Area de Trabalho e no Menu Iniciar apontando para esta pasta.
+if exist "%~dp0montar.bat" call "%~dp0montar.bat" || exit /b 1
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "$d = '%~dp0'.TrimEnd('\');" ^
   "$s = New-Object -ComObject WScript.Shell;" ^

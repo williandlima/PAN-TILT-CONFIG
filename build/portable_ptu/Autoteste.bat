@@ -1,5 +1,6 @@
 @echo off
 title PAN-TILT CONFIG - autoteste
+if exist "%~dp0montar.bat" call "%~dp0montar.bat" || exit /b 1
 echo Testando o PAN-TILT CONFIG (eco em loopback, sem hardware)...
 echo A janela vai abrir e fechar sozinha.
 echo.
