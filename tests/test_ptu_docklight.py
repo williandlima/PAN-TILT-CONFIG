@@ -74,9 +74,11 @@ def test_confirmation_only_for_lasting_commands():
         assert needs_confirmation(safe) == "", safe
 
 
-def test_defaults_cover_reference_procedure():
+def test_defaults_start_with_reference_procedure():
     seqs = [s["sequence"] for s in DEFAULT_SEQUENCES]
-    for needed in ("RPS RTS", "RPS?", "RTS?", "DS", "PP TP", "H"):
+    # F1–F5 na ordem do procedimento PTC; o dia a dia vem depois
+    assert seqs[:5] == ["RTS500", "RPS500", "RTS", "RPS", "DS"]
+    for needed in ("RPS?", "RTS?", "PP TP", "H"):
         assert needed in seqs
 
 
@@ -162,3 +164,15 @@ def test_damaged_project_raises_valueerror(tmp_path, content):
     f.write_text(content, encoding="utf-8")
     with pytest.raises(ValueError):
         Project.load(f)
+
+
+def test_command_list_has_source_mark_and_no_duplicates():
+    from commbench.ptu.commands import COMANDOS, LEGENDA
+    nomes = [c.comando for c in COMANDOS]
+    assert len(nomes) == len(set(nomes))
+    for c in COMANDOS:
+        assert c.marca in LEGENDA, c
+        assert c.exemplo.split()[0].isascii(), c
+    # o que o procedimento PTC usa está na lista
+    for needed in ("RPS / RTS", "DS", "R", "H", "PP / TP"):
+        assert needed in nomes

@@ -252,3 +252,72 @@ def test_read_error_message_keeps_accents(win):
     from commbench.core.clock import now
     win._add(now(), "ERRO", "Erro de leitura: conexão perdida")
     assert "[ERRO] - Erro de leitura: conexão perdida" in win.term.toPlainText()
+
+
+# ---------------------------------------------------------------- sugestões do usuário (0.4.0)
+def test_f1_to_f5_follow_the_ptc_procedure(win):
+    from commbench.ptu.project import DEFAULT_SEQUENCES
+    win.project.sequences = [dict(s) for s in DEFAULT_SEQUENCES]
+    win._fill_sequences()
+    # mesma ordem dos passos do documento: RTS500, RPS500, RTS, RPS, DS
+    assert [s["sequence"] for s in win.project.sequences[:5]] == ["RTS500", "RPS500", "RTS", "RPS", "DS"]
+    assert win.seq_table.cellWidget(0, 0).text() == "▶ F1"
+    win.clear_comm()
+    assert win.send_sequence(0)
+    assert _pump(3, lambda: "[TX] - RTS500<CR><LF>" in win.term.toPlainText())
+
+
+def test_clear_all_sequences_asks_first(win, monkeypatch):
+    import commbench.ptu.app as ptu_app
+    from PySide6.QtWidgets import QMessageBox
+    n = len(win.project.sequences)
+    assert n
+    monkeypatch.setattr(ptu_app, "ask", lambda *a, **k: QMessageBox.StandardButton.No)
+    win.clear_sequences()
+    assert len(win.project.sequences) == n and win.seq_table.rowCount() == n
+    monkeypatch.setattr(ptu_app, "ask", lambda *a, **k: QMessageBox.StandardButton.Yes)
+    win.clear_sequences()
+    assert win.project.sequences == [] and win.seq_table.rowCount() == 0
+    assert win.dirty
+
+
+def test_new_sequence_into_empty_list_then_restore_default(win, monkeypatch):
+    import commbench.ptu.app as ptu_app
+    from commbench.ptu.project import DEFAULT_SEQUENCES
+    win.project.sequences = []
+    win._fill_sequences()
+
+    class FakeDialog:
+        def __init__(self, *a, **k):
+            pass
+
+        def exec(self):
+            return True
+
+        def values(self):
+            return {"name": "Minha", "sequence": "PS1200"}
+    monkeypatch.setattr(ptu_app, "SequenceDialog", FakeDialog)
+    win.add_sequence()
+    assert win.project.sequences == [{"name": "Minha", "sequence": "PS1200"}]
+    win.restore_default_sequences()                 # ask = Sim na fixture
+    assert win.project.sequences == DEFAULT_SEQUENCES
+    win.project.sequences[0]["sequence"] = "XX"     # cópia, não a lista padrão
+    assert DEFAULT_SEQUENCES[0]["sequence"] == "RTS500"
+    win.restore_default_sequences()
+
+
+def test_logo_is_bigger(win):
+    from PySide6.QtWidgets import QLabel
+    logo = win.findChild(QLabel, "Logo")
+    assert logo is not None and logo.pixmap().height() >= 58
+
+
+def test_help_command_list_fills_keyboard_field(win):
+    from commbench.ptu.app import CommandsDialog
+    dlg = CommandsDialog(win)
+    assert dlg.table.rowCount() == len(dlg.rows) > 30
+    dlg.filter.setText("reset")
+    assert any(c.comando == "RPS / RTS" for c in dlg.rows)
+    row = next(i for i, c in enumerate(dlg.rows) if c.comando == "RPS / RTS")
+    dlg._use(row)
+    assert dlg.chosen == "RPS500"

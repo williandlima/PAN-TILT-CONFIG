@@ -18,16 +18,24 @@ FORMAT = "pan-tilt-config"
 VERSION = 2
 EXT = ".ptcfg"
 
-# Primeiro, o procedimento de referência (RPS/RTS + DS); depois, o dia a dia.
+# F1–F5 = o procedimento PTC de velocidade de reset, na ordem do documento
+# (RTS500, RPS500, conferir RTS, conferir RPS, DS). Depois, o dia a dia.
 # '?' = valor digitado na hora do envio.
-DEFAULT_SEQUENCES: list[dict[str, str]] = [
+PROCEDURE_SEQUENCES: list[dict[str, str]] = [
+    {"name": "PTC 1 · Vel. reset tilt = 500", "sequence": "RTS500"},
+    {"name": "PTC 2 · Vel. reset pan = 500", "sequence": "RPS500"},
+    {"name": "PTC 3 · Conferir vel. reset tilt", "sequence": "RTS"},
+    {"name": "PTC 4 · Conferir vel. reset pan", "sequence": "RPS"},
+    {"name": "PTC 5 · Gravar no PTU (DS)", "sequence": "DS"},
+]
+
+DEFAULT_SEQUENCES: list[dict[str, str]] = PROCEDURE_SEQUENCES + [
     {"name": "Versão do firmware", "sequence": "V"},
     {"name": "Ler posição", "sequence": "PP TP"},
     {"name": "Mover pan (contagens)", "sequence": "PP?"},
     {"name": "Mover tilt (contagens)", "sequence": "TP?"},
     {"name": "Ir para zero", "sequence": "PP0 TP0"},
     {"name": "Parar", "sequence": "H"},
-    {"name": "Ler vel. de reset", "sequence": "RPS RTS"},
     {"name": "Vel. de reset pan", "sequence": "RPS?"},
     {"name": "Vel. de reset tilt", "sequence": "RTS?"},
     {"name": "Ler velocidade", "sequence": "PS TS"},
@@ -40,7 +48,6 @@ DEFAULT_SEQUENCES: list[dict[str, str]] = [
     {"name": "Usar limites de fábrica", "sequence": "LE"},
     {"name": "Resolução (\"/contagem)", "sequence": "PR TR"},
     {"name": "Reset", "sequence": "R"},
-    {"name": "Gravar no PTU", "sequence": "DS"},
 ]
 
 # Ordem de envio da 0.2 (limites de velocidade antes da velocidade, valores

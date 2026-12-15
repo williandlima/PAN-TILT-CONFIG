@@ -34,14 +34,16 @@ from commbench.ptu.docklight import (CRLF, MODES, RxChunker, changes_setting, co
                                      fill_params, is_reset_progress, line, needs_confirmation,
                                      valid_value)
 from commbench.ptu.dpcl import ResponseTracker
-from commbench.ptu.project import EXT, Project
+from commbench.ptu.commands import COMANDOS, LEGENDA, first_token
+from commbench.ptu.project import DEFAULT_SEQUENCES, EXT, Project
 from commbench.transports.serial_t import SerialConfig, SerialTransport, list_serial_ports
 
 APP_NAME = "PAN-TILT CONFIG"
-APP_VERSION = "0.3.0"
+APP_VERSION = "0.4.0"
 BAUDS = ["9600", "19200", "38400", "57600", "115200"]
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
 FILE_FILTER = f"Projeto PAN-TILT CONFIG (*{EXT});;Todos os arquivos (*)"
+LOGO_HEIGHT = 58         # logo com o nome: grande o bastante para ler de longe na bancada
 MAX_LINES = 20000          # histórico guardado para trocar ASCII/HEX/... sem perder nada
 
 
@@ -74,6 +76,75 @@ def ask_text(parent, title: str, label: str) -> tuple[str, bool]:
     dlg.setCancelButtonText("Cancelar")
     ok = dlg.exec() == QDialog.DialogCode.Accepted
     return dlg.textValue(), ok
+
+
+class CommandsDialog(QDialog):
+    """Ajuda > Comandos: a lista de comandos ASCII com a marca de confirmação.
+    Duplo clique (ou "Usar no Teclado") põe o exemplo no campo Teclado, sem enviar."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Comandos ASCII do PTU-D300E")
+        self.resize(1120, 680)
+        self.chosen = ""
+        lay = QVBoxLayout(self)
+        top = QHBoxLayout()
+        top.addWidget(QLabel("Filtrar"))
+        self.filter = QLineEdit()
+        self.filter.setPlaceholderText("ex.: reset, PS, limite")
+        self.filter.textChanged.connect(self._fill)
+        top.addWidget(self.filter, 1)
+        lay.addLayout(top)
+        self.table = QTableWidget(0, 5)
+        self.table.setHorizontalHeaderLabels(["", "Comando", "O que faz", "Exemplo", "Grupo"])
+        hh = self.table.horizontalHeader()
+        for c in (0, 1, 3, 4):
+            hh.setSectionResizeMode(c, QHeaderView.ResizeMode.ResizeToContents)
+        hh.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setWordWrap(True)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.cellDoubleClicked.connect(lambda r, _c: self._use(r))
+        lay.addWidget(self.table, 1)
+        notes = ["<b>P</b> = pan, <b>T</b> = tilt. Sem valor, o comando é uma consulta. "
+                 "Resposta com <b>*</b> = aceito, com <b>!</b> = erro. "
+                 "Nada fica gravado no PTU sem o <b>DS</b>."]
+        notes += [f"{m} {t}" for m, t in LEGENDA.items()]
+        notes.append("Fonte: referência de protocolo do PAN-TILT-SIMULATOR e procedimento PTC. "
+                     "O manual oficial da FLIR prevalece sobre esta lista.")
+        legend = QLabel("<br>".join(notes))
+        legend.setWordWrap(True)
+        legend.setStyleSheet(f"color:{theme.MUTED}")
+        lay.addWidget(legend)
+        bb = QDialogButtonBox()
+        use = bb.addButton("Usar no Teclado", QDialogButtonBox.ButtonRole.AcceptRole)
+        use.clicked.connect(lambda: self._use(self.table.currentRow()))
+        bb.addButton("Fechar", QDialogButtonBox.ButtonRole.RejectRole).clicked.connect(self.reject)
+        lay.addWidget(bb)
+        self.rows: list = []
+        self._fill()
+
+    def _fill(self) -> None:
+        f = self.filter.text().strip().lower()
+        self.rows = [c for c in COMANDOS
+                     if not f or f in f"{c.comando} {c.descricao} {c.grupo} {c.exemplo}".lower()]
+        t = self.table
+        t.setRowCount(0)
+        for i, c in enumerate(self.rows):
+            t.insertRow(i)
+            for col, text in enumerate((c.marca, c.comando, c.descricao, c.exemplo, c.grupo)):
+                it = QTableWidgetItem(text)
+                if col in (1, 3):
+                    it.setFont(theme.mono_font())
+                t.setItem(i, col, it)
+        t.resizeRowsToContents()
+
+    def _use(self, row: int) -> None:
+        if 0 <= row < len(self.rows):
+            self.chosen = first_token(self.rows[row])
+            self.accept()
 
 
 class SequenceDialog(QDialog):
@@ -190,7 +261,16 @@ class MainWindow(QMainWindow):
             a.triggered.connect(lambda _=False, f=fn: f())
         m.addSeparator()
         m.addAction("Sair").triggered.connect(self.close)
+        sq = self.menuBar().addMenu("&Sequências")
+        sq.addAction("Nova sequência…").triggered.connect(lambda: self.add_sequence())
+        sq.addAction("Limpar todas as sequências…").triggered.connect(lambda: self.clear_sequences())
+        sq.addAction("Restaurar lista padrão (procedimento PTC)…").triggered.connect(
+            lambda: self.restore_default_sequences())
         h = self.menuBar().addMenu("A&juda")
+        a = h.addAction("Comandos ASCII do PTU-D300E…")
+        a.setShortcut(QKeySequence("Ctrl+H"))
+        a.triggered.connect(lambda: self.show_commands())
+        h.addSeparator()
         h.addAction("Sobre").triggered.connect(lambda: QMessageBox.about(
             self, APP_NAME, f"<b>{APP_NAME} {APP_VERSION}</b><br>Configuração e comando do "
             "FLIR PTU-D300E por comandos ASCII.<br><br>Porta de fábrica: 9600 baud, 8-N-1, "
@@ -201,14 +281,15 @@ class MainWindow(QMainWindow):
         bar = QWidget()
         bar.setObjectName("TopBar")
         lay = QHBoxLayout(bar)
-        lay.setContentsMargins(12, 6, 12, 6)
+        lay.setContentsMargins(12, 8, 12, 8)
         lay.setSpacing(8)
         logo = QLabel()
+        logo.setObjectName("Logo")
         pm = QPixmap(str(ASSETS / "pantiltconfig_logo.png"))
         if not pm.isNull():
-            logo.setPixmap(pm.scaledToHeight(34, Qt.TransformationMode.SmoothTransformation))
+            logo.setPixmap(pm.scaledToHeight(LOGO_HEIGHT, Qt.TransformationMode.SmoothTransformation))
         else:
-            logo.setText(f"<b style='color:{theme.ORANGE}'>{APP_NAME}</b>")
+            logo.setText(f"<b style='color:{theme.ORANGE};font-size:22pt'>{APP_NAME}</b>")
         lay.addWidget(logo)
         lay.addSpacing(16)
         lay.addWidget(QLabel("Porta"))
@@ -270,14 +351,19 @@ class MainWindow(QMainWindow):
         self.seq_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.seq_table.cellDoubleClicked.connect(lambda r, _c: self.edit_sequence(r))
         lay.addWidget(self.seq_table, 1)
-        row = QHBoxLayout()
-        for text, fn in (("+ Nova", self.add_sequence), ("Editar", self.edit_sequence),
+        for buttons in ((("+ Nova sequência", self.add_sequence), ("Editar", self.edit_sequence),
                          ("Excluir", self.remove_sequence), ("▲", partial(self.move_sequence, -1)),
-                         ("▼", partial(self.move_sequence, 1))):
-            b = QPushButton(text)
-            b.clicked.connect(lambda _=False, f=fn: f())
-            row.addWidget(b)
-        lay.addLayout(row)
+                         ("▼", partial(self.move_sequence, 1))),
+                        (("Limpar todas", self.clear_sequences),
+                         ("Restaurar padrão", self.restore_default_sequences))):
+            row = QHBoxLayout()
+            for text, fn in buttons:
+                b = QPushButton(text)
+                b.clicked.connect(lambda _=False, f=fn: f())
+                row.addWidget(b)
+            if len(buttons) == 2:
+                row.addStretch(1)
+            lay.addLayout(row)
         tip = QLabel("▶ ou F1…F12 envia · duplo clique edita · <b>?</b> = valor digitado no envio")
         tip.setStyleSheet(f"color:{theme.MUTED}")
         tip.setWordWrap(True)
@@ -445,6 +531,27 @@ class MainWindow(QMainWindow):
         if ask(self, APP_NAME, f"Excluir a sequência '{name}'?") == QMessageBox.StandardButton.Yes:
             del self.project.sequences[row]
             self._changed(min(row, len(self.project.sequences) - 1))
+
+    def clear_sequences(self) -> None:
+        if not self.project.sequences:
+            return
+        if ask(self, APP_NAME, f"Apagar as {len(self.project.sequences)} sequências da lista?\n\n"
+               "Para desfazer, use Restaurar padrão ou abra o projeto salvo sem salvar este."
+               ) == QMessageBox.StandardButton.Yes:
+            self.project.sequences = []
+            self._changed()
+
+    def restore_default_sequences(self) -> None:
+        if ask(self, APP_NAME, "Trocar a lista atual pela lista padrão "
+               "(procedimento PTC em F1–F5 e comandos do dia a dia)?") == QMessageBox.StandardButton.Yes:
+            self.project.sequences = [dict(s) for s in DEFAULT_SEQUENCES]
+            self._changed(0)
+
+    def show_commands(self) -> None:
+        dlg = CommandsDialog(self)
+        if dlg.exec() and dlg.chosen:
+            self.input.setText(dlg.chosen)
+            self.input.setFocus()
 
     def move_sequence(self, delta: int) -> None:
         row = self._selected_row()

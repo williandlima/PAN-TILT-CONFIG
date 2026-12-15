@@ -1,4 +1,4 @@
-PAN-TILT CONFIG 0.3.0 - versao PORTATIL para Windows 10/11 (64 bits)
+PAN-TILT CONFIG 0.4.0 - versao PORTATIL para Windows 10/11 (64 bits)
 Configuracao e comando do pan-tilt FLIR PTU-D300E por comandos ASCII
 ====================================================================
 
@@ -18,7 +18,9 @@ COMO O DOCKLIGHT
      Depois do *, espere alguns segundos antes de desligar o PTU.
 
 SEQUENCIAS DE ENVIO (esquerda)
-  > ou F1..F12 envia. Duplo clique edita. + Nova / Excluir / setas reordenam.
+  F1 a F5 = o procedimento PTC, na ordem: RTS500, RPS500, RTS, RPS, DS.
+  > ou F1..F12 envia. Duplo clique edita. + Nova sequencia / Excluir / setas.
+  "Limpar todas" esvazia a lista; "Restaurar padrao" traz a lista de volta.
   Um ? na sequencia e um valor digitado na hora: RPS? -> pergunta o valor.
   Ficam salvas no projeto (.ptcfg): Arquivo > Novo / Abrir / Salvar / Salvar como.
 
@@ -30,6 +32,10 @@ PROBLEMAS
   So chega lixo        -> baud errado: tente 19200, 38400, 57600, 115200.
   Nada chega           -> inverta os fios A/B do RS-485.
   Valor voltou ao antigo depois de desligar -> faltou o DS.
+
+AJUDA
+  Ajuda > Comandos ASCII do PTU-D300E (Ctrl+H): lista de comandos com exemplo.
+  Duplo clique poe o comando no campo Teclado (nao envia sozinho).
 
 SEGURANCA
   Esc ou "PARAR" = H (para os dois eixos). DS, DF e R pedem confirmacao.

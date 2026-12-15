@@ -51,7 +51,8 @@ reset RPS/RTS):
 - **Comunicação**: tudo que passa no barramento, no formato do Docklight
   (`dd/mm/aaaa hh:mm:ss.mmm [TX] - RPS<CR><LF>`), em abas ASCII / HEX / Decimal / Binário.
 - **Teclado**: digite o comando e tecle Enter — vai com `<CR><LF>`.
-- **Sequências de envio**: ▶ ou F1..F12 envia; `?` na sequência = valor digitado na hora
+- **Sequências de envio**: F1–F5 = procedimento PTC (RTS500, RPS500, RTS, RPS, DS); ▶ ou F1..F12 envia; `?` na sequência = valor digitado na hora; Limpar todas / Restaurar padrão
+- **Ajuda > Comandos ASCII do PTU-D300E** (Ctrl+H): lista com exemplo e marca de confirmação de cada comando
   (`RPS?`, `PNU? PXU?`). Nova, editar, excluir, reordenar.
 - **GRAVAR NO PTU (DS)** e **PARAR (H / Esc)** sempre à vista. DS, DF e R pedem confirmação.
 - **Log em arquivo** `PTU-D300E_<série>_<data>.txt`, no mesmo formato da tela.
