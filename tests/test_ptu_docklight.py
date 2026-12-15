@@ -168,13 +168,17 @@ def test_damaged_project_raises_valueerror(tmp_path, content):
         Project.load(f)
 
 
-def test_command_list_has_source_mark_and_no_duplicates():
-    from commbench.ptu.commands import COMANDOS, LEGENDA
+def test_command_list_has_only_sourced_commands_and_no_duplicates():
+    from commbench.ptu.commands import COMANDOS, FONTES
     nomes = [c.comando for c in COMANDOS]
     assert len(nomes) == len(set(nomes))
     for c in COMANDOS:
-        assert c.marca in LEGENDA, c
+        assert c.fonte in FONTES, c
         assert c.exemplo.split()[0].isascii(), c
+    # pedido do operador: na Ajuda, só os oficiais — nada sem confirmação
+    tokens = {t.strip() for c in COMANDOS for t in c.comando.split("/")}
+    for sem_fonte in ("PA", "PL", "PB", "PM", "PH", "WP", "DR", "DF", "V", "HP", "RE", "RQ"):
+        assert sem_fonte not in tokens, sem_fonte
     # o que o procedimento PTC usa está na lista
     for needed in ("RPS / RTS", "DS", "R", "H", "PP / TP"):
         assert needed in nomes

@@ -34,12 +34,12 @@ from commbench.ptu.docklight import (CRLF, MODES, RxChunker, changes_setting, co
                                      fill_params, is_reset_progress, line, needs_confirmation,
                                      valid_value)
 from commbench.ptu.dpcl import ResponseTracker
-from commbench.ptu.commands import COMANDOS, LEGENDA, first_token
+from commbench.ptu.commands import COMANDOS, FONTES, first_token
 from commbench.ptu.project import DEFAULT_SEQUENCES, EXT, Project
 from commbench.transports.serial_t import SerialConfig, SerialTransport, list_serial_ports
 
 APP_NAME = "PAN-TILT CONFIG"
-APP_VERSION = "0.4.1"
+APP_VERSION = "0.4.2"
 BAUDS = ["9600", "19200", "38400", "57600", "115200"]
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
 FILE_FILTER = f"Projeto PAN-TILT CONFIG (*{EXT});;Todos os arquivos (*)"
@@ -79,7 +79,7 @@ def ask_text(parent, title: str, label: str) -> tuple[str, bool]:
 
 
 class CommandsDialog(QDialog):
-    """Ajuda > Comandos: a lista de comandos ASCII com a marca de confirmação.
+    """Ajuda > Comandos: só os comandos com fonte confirmada, cada um com a fonte.
     Duplo clique (ou "Usar no Teclado") põe o exemplo no campo Teclado, sem enviar."""
 
     def __init__(self, parent=None) -> None:
@@ -96,13 +96,16 @@ class CommandsDialog(QDialog):
         top.addWidget(self.filter, 1)
         lay.addLayout(top)
         self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(["", "Comando", "O que faz", "Exemplo", "Grupo"])
+        self.table.setHorizontalHeaderLabels(["Comando", "O que faz", "Exemplo", "Fonte", "Grupo"])
         hh = self.table.horizontalHeader()
-        for c in (0, 1, 3, 4):
+        for c in (0, 2, 3, 4):
             hh.setSectionResizeMode(c, QHeaderView.ResizeMode.ResizeToContents)
-        hh.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        hh.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.table.verticalHeader().setVisible(False)
         self.table.setWordWrap(True)
+        self.table.setTextElideMode(Qt.TextElideMode.ElideNone)
+        # a altura das linhas depende da largura da coluna: refaz quando ela muda
+        hh.sectionResized.connect(lambda *_: self.table.resizeRowsToContents())
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -111,9 +114,9 @@ class CommandsDialog(QDialog):
         notes = ["<b>P</b> = pan, <b>T</b> = tilt. Sem valor, o comando é uma consulta. "
                  "Resposta com <b>*</b> = aceito, com <b>!</b> = erro. "
                  "Nada fica gravado no PTU sem o <b>DS</b>."]
-        notes += [f"{m} {t}" for m, t in LEGENDA.items()]
-        notes.append("Fonte: referência de protocolo do PAN-TILT-SIMULATOR e procedimento PTC. "
-                     "O manual oficial da FLIR prevalece sobre esta lista.")
+        notes.append("Só comandos com fonte confirmada:")
+        notes += [f"• <b>{k}</b>: {v}" for k, v in FONTES.items()]
+        notes.append("O manual oficial da FLIR prevalece sobre esta lista.")
         legend = QLabel("<br>".join(notes))
         legend.setWordWrap(True)
         legend.setStyleSheet(f"color:{theme.MUTED}")
@@ -134,9 +137,9 @@ class CommandsDialog(QDialog):
         t.setRowCount(0)
         for i, c in enumerate(self.rows):
             t.insertRow(i)
-            for col, text in enumerate((c.marca, c.comando, c.descricao, c.exemplo, c.grupo)):
+            for col, text in enumerate((c.comando, c.descricao, c.exemplo, c.fonte, c.grupo)):
                 it = QTableWidgetItem(text)
-                if col in (1, 3):
+                if col in (0, 2):
                     it.setFont(theme.mono_font())
                 t.setItem(i, col, it)
         t.resizeRowsToContents()
