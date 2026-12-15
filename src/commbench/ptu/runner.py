@@ -46,6 +46,8 @@ INITIAL_QUERIES: list[tuple[str, str]] = [
 ]
 
 _VERSION = re.compile(r"v?(\d+\.\d+(?:\.\d+)*)", re.IGNORECASE)
+# '!T', '!T!P', '!T!T!P!P*'...: andamento do reset, NÃO é resposta a um comando
+_RESET_PROGRESS = re.compile(r"^\s*(?:![TP])+\*?\s*$")
 _BANNER_DONE = re.compile(r"Initializing.*\*", re.DOTALL | re.IGNORECASE)
 
 
@@ -163,8 +165,8 @@ class Sequencer:
                 self._close(step, OK, f"v{ver}" if ver else "partida recebida", "", now)
             return
         s = text.strip()
-        if not s or s[0] not in "*!":
-            return                                   # eco do comando, texto livre
+        if not s or s[0] not in "*!" or _RESET_PROGRESS.match(s):
+            return                                   # eco, texto livre, andamento de um reset
         if s.startswith("!"):
             self._close(step, FALHA if step.critico else AVISO, s, "PTU respondeu com erro", now)
             return

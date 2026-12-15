@@ -50,9 +50,11 @@ reset RPS/RTS):
   - *Engenharia*: ao iniciar a comunicação lê a versão do firmware e a configuração
     atual; depois teclado e sequências livres. **Folha de engenharia**: configuração
     início × final, cada comando com resposta e tempo, erros, DS pendente.
-  - *Produção*: **Iniciar ensaio** executa o procedimento sozinho (lê firmware e
+  - *Produção* (procedimento de configuração e teste): **Iniciar procedimento** executa tudo sozinho (lê firmware e
     configuração → RTS500 → RPS500 → confere → DS → religar a fonte → confere) e
-    abre a **folha de produção** com APROVADO/REPROVADO e as falhas.
+    abre a **folha de resultados** com APROVADO/REPROVADO e as falhas.
+  - **Dados do pan-tilt** (modelo/PN, nº de série) e **Responsável (opcional)**
+    (operador, ID) ficam à esquerda; data e hora entram sozinhas na folha.
   - As duas folhas podem ser só visualizadas ou salvas em **PDF**.
 - **Porta**: COM do conversor RS-485, 9600 baud, 8-N-1, sem controle de fluxo
   (padrão de fábrica). **Iniciar / Parar comunicação.**

@@ -130,3 +130,16 @@ def test_engineering_sheet_compares_and_lists_errors():
 def test_find_version():
     assert find_version("### v3.5.0, (C)2010-2017 FLIR") == "3.5.0"
     assert find_version("sem versão") == ""
+
+
+def test_reset_progress_is_not_taken_as_an_answer():
+    """PTU ainda terminando o reset ao conectar: '!T' não pode virar a resposta do V."""
+    from commbench.ptu.runner import Sequencer, reading_steps
+    sent = []
+    s = Sequencer(reading_steps("inicial", True), lambda c: sent.append(c) or True)
+    s.start(0)
+    for t, line in enumerate(["!T", "!T!P", "!P*", "* v3.5.0", "* Tilt reset speed is 500"]):
+        s.on_line(line, 0.1 * (t + 1))
+    st = {x.comando: x for x in s.steps}
+    assert st["V"].status == "OK" and st["V"].obtido == "v3.5.0"
+    assert st["RTS"].obtido == "Tilt reset speed is 500"

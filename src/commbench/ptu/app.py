@@ -11,6 +11,7 @@ Opera como o Docklight no procedimento de referência (PTC RPS/RTS, rev 01):
 
 import html
 import json
+import os
 import sys
 import time
 from datetime import datetime
@@ -40,12 +41,12 @@ from commbench.ptu.dpcl import ResponseTracker
 from commbench.ptu.commands import COMANDOS, FONTES, first_token
 from commbench.ptu.project import DEFAULT_SEQUENCES, EXT, Project
 from commbench.ptu.report import engineering_sheet, production_sheet
-from commbench.ptu.runner import (AVISO, EXECUTANDO, FALHA, NAO_EXEC, OK, TARGET_RESET_SPEED,
+from commbench.ptu.runner import (AVISO, EXECUTANDO, FALHA, NAO_EXEC, OK, RESPONSE_TIMEOUT_S, TARGET_RESET_SPEED,
                                   Sequencer, production_steps, reading_steps)
 from commbench.transports.serial_t import SerialConfig, SerialTransport, list_serial_ports
 
 APP_NAME = "PAN-TILT CONFIG"
-APP_VERSION = "0.5.0"
+APP_VERSION = "0.5.1"
 BAUDS = ["9600", "19200", "38400", "57600", "115200"]
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
 FILE_FILTER = f"Projeto PAN-TILT CONFIG (*{EXT});;Todos os arquivos (*)"
@@ -200,7 +201,28 @@ class ReportDialog(QDialog):
 
 
 def write_pdf(html_text: str, path: Path) -> None:
-    """A4 com margens de 15 mm. Só QtGui (QPdfWriter): o zip portátil não leva o QtPrintSupport."""
+    """A4 com margens de 15 mm. Só QtGui (QPdfWriter): o zip portátil não leva o QtPrintSupport.
+
+    QPdfWriter falha calado (ex.: PDF aberto no leitor, no Windows). Por isso grava num
+    temporário, confere que saiu um PDF e só então troca pelo destino — os.replace
+    levanta PermissionError se o arquivo estiver travado.
+    """
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        _render_pdf(html_text, tmp)
+        with open(tmp, "rb") as f:
+            if f.read(5) != b"%PDF-":
+                raise OSError("o PDF não foi gerado")
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+
+
+def _render_pdf(html_text: str, path: Path) -> None:
     writer = QPdfWriter(str(path))
     writer.setPageSize(QPageSize(QPageSize.PageSizeId.A4))
     writer.setPageMargins(QMarginsF(15, 15, 15, 15), QPageLayout.Unit.Millimeter)
@@ -208,8 +230,7 @@ def write_pdf(html_text: str, path: Path) -> None:
     doc = QTextDocument()
     doc.setHtml(html_text)
     doc.print_(writer)
-    if not path.exists():
-        raise OSError("o arquivo PDF não foi criado")
+    del writer                                   # fecha o arquivo antes de conferir
 
 
 class SequenceDialog(QDialog):
@@ -256,7 +277,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.resize(1280, 800)
         self.session = Session()
-        self.tracker = ResponseTracker()
+        self.tracker = ResponseTracker(stale_s=RESPONSE_TIMEOUT_S)
         self.rx = RxChunker()
         self.settings = QSettings("PanTiltConfig", "PanTiltConfig")
         self.project = Project()
@@ -278,6 +299,7 @@ class MainWindow(QMainWindow):
         self.prod_meta: dict = {}
         self.report_dlg: ReportDialog | None = None
         self._after_final = False                  # abrir a folha quando a leitura final acabar
+        self._closing = False
 
         self._menu()
         central = QWidget()
@@ -687,6 +709,9 @@ class MainWindow(QMainWindow):
     def send_sequence(self, row: int) -> bool:
         if not 0 <= row < len(self.project.sequences):
             return False
+        if self.running:
+            QMessageBox.information(self, APP_NAME, "Aguarde o fim do procedimento automático.")
+            return False
         seq = self.project.sequences[row]
         text = seq["sequence"]
         n = count_params(text)
@@ -978,6 +1003,8 @@ class MainWindow(QMainWindow):
                     self.session.close()
                     self._update_state()
         self._flush_rx()
+        if self.running and not self.session.is_open:
+            self.cancel_run("comunicação perdida")   # não espera o tempo-limite (até 180 s no religar)
         if self.running:
             self.seq.poll(time.monotonic())  # type: ignore[union-attr]
         self.tracker.expire()
@@ -1020,7 +1047,7 @@ class MainWindow(QMainWindow):
         self._update_state()
 
     def start_initial_reading(self) -> None:
-        if not self.session.is_open or self.running:
+        if not self.session.is_open or self.running or self.op_mode != ENG:
             return
         self.eng_initial = self.eng_final = None
         self.st_pos.setText("   Lendo firmware e configuração atual do PTU…")
@@ -1084,7 +1111,8 @@ class MainWindow(QMainWindow):
             self.prod_meta["fim"] = time.time()
             color = theme.OK if seq.verdict == "APROVADO" else theme.ERROR
             self.prod_verdict.setText(f'<b style="color:{color};font-size:16pt">{seq.verdict}</b>')
-            QTimer.singleShot(0, self._open_prod_sheet)
+            if not self._closing:
+                QTimer.singleShot(0, self._open_prod_sheet)
 
     def _fill_prod_table(self, steps) -> None:
         t = self.prod_table
@@ -1116,9 +1144,10 @@ class MainWindow(QMainWindow):
     def _safe(text: str) -> str:
         return "".join(c if c.isalnum() or c in "-_" else "_" for c in text.strip())
 
-    def _sheet_name(self, kind: str) -> str:
-        serie = self._safe(self.serie.text()) or "SN"
-        return f"{self._safe(self.modelo.text()) or DEFAULT_MODEL}_{serie}_{time.strftime('%Y%m%d-%H%M')}_{kind}.pdf"
+    def _sheet_name(self, kind: str, meta: dict) -> str:
+        """Nome do PDF com o nº de série DA EXECUÇÃO mostrada, não o que está no campo agora."""
+        serie = self._safe(meta.get("serie", "")) or "SN"
+        return f"{self._safe(meta.get('modelo', '')) or DEFAULT_MODEL}_{serie}_{time.strftime('%Y%m%d-%H%M')}_{kind}.pdf"
 
     def show_sheet(self) -> None:
         if self.running:
@@ -1142,7 +1171,7 @@ class MainWindow(QMainWindow):
         if self.prod_seq is None:
             return
         self._show_report("Folha de resultados — configuração e teste", production_sheet(self.prod_seq, self.prod_meta),
-                          self._sheet_name("configuracao-teste"))
+                          self._sheet_name("configuracao-teste", self.prod_meta))
 
     def _open_eng_sheet(self) -> None:
         meta = {**self._ident(), "gerado": time.time(),
@@ -1151,7 +1180,7 @@ class MainWindow(QMainWindow):
         errors = [str(x) for _ts, d, x in self.lines if d == "ERRO"]
         html_text = engineering_sheet(meta, self.eng_initial, self.eng_final, list(self.tracker.log),
                                       errors, self.pending_ds)
-        self._show_report("Folha de resultados — engenharia", html_text, self._sheet_name("engenharia"))
+        self._show_report("Folha de resultados — engenharia", html_text, self._sheet_name("engenharia", meta))
 
     def _show_report(self, title: str, html_text: str, name: str) -> None:
         if self.report_dlg is not None:
@@ -1226,10 +1255,11 @@ class MainWindow(QMainWindow):
                 != QMessageBox.StandardButton.Yes:
             ev.ignore()
             return
-        self.cancel_run("programa fechado")
         if not self._confirm_discard() or not self._confirm_pending_ds("Fechar o programa"):
             ev.ignore()
             return
+        self._closing = True                 # não abrir a folha de um procedimento interrompido aqui
+        self.cancel_run("programa fechado")
         self._save_settings()
         self.stop_log()
         self.session.close()

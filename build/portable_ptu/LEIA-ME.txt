@@ -1,4 +1,4 @@
-PAN-TILT CONFIG 0.5.0 - versao PORTATIL para Windows 10/11 (64 bits)
+PAN-TILT CONFIG 0.5.1 - versao PORTATIL para Windows 10/11 (64 bits)
 Configuracao e comando do pan-tilt FLIR PTU-D300E por comandos ASCII
 ====================================================================
 
@@ -18,19 +18,22 @@ COMO O DOCKLIGHT
      Depois do *, espere alguns segundos antes de desligar o PTU.
 
 DOIS MODOS (botoes ENGENHARIA / PRODUCAO no alto, ou menu Modo)
-  Preencha antes o N de serie do PTU e o Operador (vao para a folha).
+  A esquerda, em DADOS DO PAN-TILT: Modelo/PN e N de serie (obrigatorio no modo
+  producao). Em RESPONSAVEL (opcional): Operador e ID (matricula, OF...).
+  Data e hora entram sozinhas na folha de resultados.
   ENGENHARIA: ao Iniciar comunicacao o programa le primeiro a versao do
     firmware e a configuracao atual (RTS, RPS, PS, TS, PU, TU, limites, PR, TR).
     Depois e livre: teclado e sequencias editaveis, como antes.
     "Folha de engenharia" le a configuracao final e mostra a folha tecnica:
     inicio x final, cada comando com a resposta e o tempo, erros e DS pendente.
-  PRODUCAO: "Iniciar ensaio" faz tudo sozinho, na ordem do procedimento:
+  PRODUCAO: procedimento de configuracao e teste. "Iniciar procedimento" faz
+  tudo sozinho, na ordem do documento:
     le firmware e configuracao atual -> RTS500 -> RPS500 -> confere -> DS ->
     pede para DESLIGAR e RELIGAR a fonte (faixa laranja) -> confere de novo.
     No fim abre a folha com APROVADO / REPROVADO e cada falha encontrada.
   As duas folhas: visualizar na tela ou "Salvar PDF..." (Arquivo > Folha de
   resultados, Ctrl+R). PDFs vao por padrao para Documentos\PAN-TILT CONFIG.
-  Durante o ensaio o teclado fica travado; Esc / PARAR interrompe o ensaio.
+  Durante o procedimento o teclado fica travado; Esc / PARAR o interrompe.
 
 SEQUENCIAS DE ENVIO (esquerda)
   F1 a F5 = o procedimento PTC, na ordem: RTS500, RPS500, RTS, RPS, DS.

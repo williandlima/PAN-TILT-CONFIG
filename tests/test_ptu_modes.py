@@ -197,3 +197,76 @@ def test_sheet_saves_valid_pdf(make_win, tmp_path):
     assert pdf.read_bytes()[:5] == b"%PDF-" and pdf.stat().st_size > 2000
     assert w.report_dlg.default.name.startswith("PTU-D300E_SN_1234_")
     assert w.report_dlg.default.name.endswith("_configuracao-teste.pdf")
+
+
+def test_pdf_not_reported_saved_when_writer_fails(make_win, tmp_path, monkeypatch):
+    """No Windows o QPdfWriter falha calado com o PDF aberto no leitor: não pode dizer 'salvo'."""
+    import commbench.ptu.app as ptu_app
+    from commbench.ptu.app import PROD
+    fake = FakePtu()
+    w = make_win(fake, PROD)
+    run_production(w, fake)
+    old = tmp_path / "folha.pdf"
+    old.write_bytes(b"ANTIGO")
+    monkeypatch.setattr(ptu_app, "_render_pdf", lambda html, path: path.write_bytes(b""))
+    assert w.report_dlg.save_pdf(old) is False
+    assert old.read_bytes() == b"ANTIGO"
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_pdf_name_uses_serial_of_the_run_not_the_field(make_win):
+    from commbench.ptu.app import PROD
+    fake = FakePtu()
+    w = make_win(fake, PROD)
+    run_production(w, fake)
+    w.serie.setText("PROXIMO-PTU")               # operador já digitou o próximo
+    w.show_sheet()
+    assert "SN_1234" in w.report_dlg.default.name and "PROXIMO" not in w.report_dlg.default.name
+
+
+def test_close_cancelled_keeps_procedure_running(make_win):
+    from commbench.ptu.app import PROD
+    fake = FakePtu(silent={"V"})
+    w = make_win(fake, PROD)
+    w.serie.setText("1")
+    w.start_production()
+    w._confirm_discard = lambda: False            # operador clica Cancelar em "Salvar projeto?"
+    w.close()
+    assert w.running and w.isVisible()
+
+
+def test_lost_connection_ends_procedure_at_once(make_win):
+    from commbench.ptu.app import PROD
+    fake = FakePtu()
+    w = make_win(fake, PROD)
+    w.serie.setText("1")
+    w.start_production()
+    assert pump(10, lambda: w.seq.state == "operador")   # passo de religar: espera até 180 s
+    w.session.close()                                     # cabo USB arrancado
+    assert pump(1, lambda: not w.running)
+    assert w.prod_seq.verdict == "INTERROMPIDO"
+    assert any("comunicação perdida" in s.detalhe for s in w.prod_seq.steps)
+
+
+def test_tracker_waits_as_long_as_the_procedure(make_win):
+    from commbench.ptu.app import ENG
+    from commbench.ptu.runner import RESPONSE_TIMEOUT_S
+    w = make_win(FakePtu(), ENG)
+    assert w.tracker.stale_s == RESPONSE_TIMEOUT_S
+
+
+def test_delayed_initial_reading_respects_mode_and_fkeys_blocked(make_win, monkeypatch):
+    import commbench.ptu.app as ptu_app
+    from commbench.ptu.app import PROD
+    fake = FakePtu(silent={"V"})
+    w = make_win(fake, PROD)
+    w.toggle_connection()
+    w.start_initial_reading()                      # disparo atrasado já no modo produção
+    assert not w.running
+    w.serie.setText("1")
+    w.start_production()
+    def boom(*a, **k):
+        raise AssertionError("não devia pedir valor durante o procedimento")
+    monkeypatch.setattr(ptu_app, "ask_text", boom)
+    rows = [i for i, s in enumerate(w.project.sequences) if "?" in s["sequence"]]
+    assert rows and w.send_sequence(rows[0]) is False
