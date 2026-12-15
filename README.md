@@ -54,7 +54,7 @@ reset RPS/RTS):
     configuração → RTS500 → RPS500 → confere → DS → religar a fonte → confere) e
     abre a **folha de resultados** com APROVADO/REPROVADO e as falhas.
   - **Dados do pan-tilt** (modelo/PN, nº de série) e **Responsável (opcional)**
-    (operador, ID) ficam à esquerda; data e hora entram sozinhas na folha.
+    (operador, IF) ficam à esquerda; data e hora entram sozinhas na folha.
   - As duas folhas podem ser só visualizadas ou salvas em **PDF**.
 - **Porta**: COM do conversor RS-485, 9600 baud, 8-N-1, sem controle de fluxo
   (padrão de fábrica). **Iniciar / Parar comunicação.**

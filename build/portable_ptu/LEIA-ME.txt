@@ -1,4 +1,4 @@
-PAN-TILT CONFIG 0.5.1 - versao PORTATIL para Windows 10/11 (64 bits)
+PAN-TILT CONFIG 0.5.2 - versao PORTATIL para Windows 10/11 (64 bits)
 Configuracao e comando do pan-tilt FLIR PTU-D300E por comandos ASCII
 ====================================================================
 
@@ -19,7 +19,7 @@ COMO O DOCKLIGHT
 
 DOIS MODOS (botoes ENGENHARIA / PRODUCAO no alto, ou menu Modo)
   A esquerda, em DADOS DO PAN-TILT: Modelo/PN e N de serie (obrigatorio no modo
-  producao). Em RESPONSAVEL (opcional): Operador e ID (matricula, OF...).
+  producao). Em RESPONSAVEL (opcional): Operador e IF.
   Data e hora entram sozinhas na folha de resultados.
   ENGENHARIA: ao Iniciar comunicacao o programa le primeiro a versao do
     firmware e a configuracao atual (RTS, RPS, PS, TS, PU, TU, limites, PR, TR).

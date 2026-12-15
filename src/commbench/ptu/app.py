@@ -46,7 +46,7 @@ from commbench.ptu.runner import (AVISO, EXECUTANDO, FALHA, NAO_EXEC, OK, RESPON
 from commbench.transports.serial_t import SerialConfig, SerialTransport, list_serial_ports
 
 APP_NAME = "PAN-TILT CONFIG"
-APP_VERSION = "0.5.1"
+APP_VERSION = "0.5.2"
 BAUDS = ["9600", "19200", "38400", "57600", "115200"]
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
 FILE_FILTER = f"Projeto PAN-TILT CONFIG (*{EXT});;Todos os arquivos (*)"
@@ -483,9 +483,9 @@ class MainWindow(QMainWindow):
         self.operador.setPlaceholderText("nome (opcional)")
         form2.addRow("Operador", self.operador)
         self.op_id = QLineEdit()
-        self.op_id.setPlaceholderText("matrícula / OF (opcional)")
-        self.op_id.setToolTip("Identificação livre: matrícula do operador, ordem de fabricação etc.")
-        form2.addRow("ID", self.op_id)
+        self.op_id.setPlaceholderText("IF do operador (opcional)")
+        self.op_id.setToolTip("IF do operador (opcional) — vai para a folha de resultados")
+        form2.addRow("IF", self.op_id)
         lay.addLayout(form2)
         auto = QLabel("Data e hora entram sozinhas na folha de resultados.")
         auto.setStyleSheet(f"color:{theme.MUTED}")

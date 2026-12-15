@@ -101,7 +101,7 @@ def _ident(meta: dict, start_key: str, end_key: str | None) -> list[tuple[str, s
     return [("Modelo / PN", _e(meta.get("modelo") or "—")),
             ("Nº de série do PTU", _e(meta.get("serie") or "—")),
             ("Operador", _e(meta.get("operador") or "—")),
-            ("ID", _e(meta.get("id") or "—")),
+            ("IF", _e(meta.get("id") or "—")),
             ("Data", _day(t0)),
             ("Hora", hora if t0 else "—")]
 
