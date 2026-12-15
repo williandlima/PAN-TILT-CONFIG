@@ -52,6 +52,7 @@ FILE_FILTER = f"Projeto PAN-TILT CONFIG (*{EXT});;Todos os arquivos (*)"
 LOGO_HEIGHT = 58         # logo com o nome: grande o bastante para ler de longe na bancada
 MAX_LINES = 20000
 ENG, PROD = "Engenharia", "Produção"
+DEFAULT_MODEL = "PTU-D300E"
 STATUS_COLOR = {OK: theme.OK, FALHA: theme.ERROR, AVISO: theme.ORANGE, EXECUTANDO: theme.RX,
                 NAO_EXEC: theme.MUTED}          # histórico guardado para trocar ASCII/HEX/... sem perder nada
 
@@ -444,33 +445,47 @@ class MainWindow(QMainWindow):
     def _ident_panel(self) -> QWidget:
         panel = Panel()
         lay = panel.body
-        row = QHBoxLayout()
-        row.addWidget(QLabel("Nº de série"))
+        lay.addWidget(section_title("Dados do pan-tilt"))
+        form = QFormLayout()
+        self.modelo = QLineEdit(DEFAULT_MODEL)
+        self.modelo.setToolTip("Modelo / PN do pan-tilt (vai para a folha de resultados)")
+        form.addRow("Modelo / PN", self.modelo)
         self.serie = QLineEdit()
-        self.serie.setPlaceholderText("do PTU em ensaio")
-        row.addWidget(self.serie, 1)
-        row.addWidget(QLabel("Operador"))
+        self.serie.setPlaceholderText("obrigatório no modo produção")
+        self.serie.setToolTip("Número de série da etiqueta do PTU (vai para a folha e para o nome do PDF)")
+        form.addRow("Nº de série *", self.serie)
+        lay.addLayout(form)
+        lay.addWidget(section_title("Responsável (opcional)"))
+        form2 = QFormLayout()
         self.operador = QLineEdit()
-        row.addWidget(self.operador, 1)
-        lay.addLayout(row)
+        self.operador.setPlaceholderText("nome (opcional)")
+        form2.addRow("Operador", self.operador)
+        self.op_id = QLineEdit()
+        self.op_id.setPlaceholderText("matrícula / OF (opcional)")
+        self.op_id.setToolTip("Identificação livre: matrícula do operador, ordem de fabricação etc.")
+        form2.addRow("ID", self.op_id)
+        lay.addLayout(form2)
+        auto = QLabel("Data e hora entram sozinhas na folha de resultados.")
+        auto.setStyleSheet(f"color:{theme.MUTED}")
+        lay.addWidget(auto)
         return panel
 
     def _production_panel(self) -> QWidget:
         panel = Panel()
         lay = panel.body
-        lay.addWidget(section_title("Ensaio de produção"))
-        info = QLabel(f"Automático, na ordem do procedimento: lê firmware e configuração atual, "
+        lay.addWidget(section_title("Procedimento de configuração e teste"))
+        info = QLabel(f"Automático, na ordem do documento: lê firmware e configuração atual, "
                       f"programa RTS/RPS = {TARGET_RESET_SPEED}, confere, grava com DS, pede para "
                       f"religar o PTU e confere de novo.")
         info.setWordWrap(True)
         info.setStyleSheet(f"color:{theme.MUTED}")
         lay.addWidget(info)
         row = QHBoxLayout()
-        self.prod_start = QPushButton("▶  Iniciar ensaio")
+        self.prod_start = QPushButton("▶  Iniciar procedimento")
         self.prod_start.setObjectName("Primary")
         self.prod_start.clicked.connect(lambda: self.start_production())
         row.addWidget(self.prod_start)
-        self.prod_cancel = QPushButton("Cancelar ensaio")
+        self.prod_cancel = QPushButton("Cancelar procedimento")
         self.prod_cancel.clicked.connect(lambda: self.cancel_run())
         row.addWidget(self.prod_cancel)
         row.addStretch(1)
@@ -627,7 +642,7 @@ class MainWindow(QMainWindow):
         if self.running and confirm:
             # comando manual no meio do ensaio: a resposta seria tomada como a do ensaio
             if not quiet:
-                QMessageBox.information(self, APP_NAME, "Aguarde o fim do ensaio automático.")
+                QMessageBox.information(self, APP_NAME, "Aguarde o fim do procedimento automático.")
             return False
         try:
             payload = (text + CRLF).encode("ascii")
@@ -1014,22 +1029,23 @@ class MainWindow(QMainWindow):
     def start_production(self) -> None:
         if self.running:
             return
-        if not self.serie.text().strip() or not self.operador.text().strip():
-            QMessageBox.information(self, "Ensaio de produção",
-                                    "Preencha o Nº de série do PTU e o Operador antes de iniciar.")
+        if not self.serie.text().strip():
+            QMessageBox.information(self, "Procedimento de configuração e teste",
+                                    "Preencha o Nº de série do pan-tilt (Dados do pan-tilt, à esquerda) "
+                                    "antes de iniciar.")
+            self.serie.setFocus()
             return
         if not self.session.is_open:
             self.toggle_connection()
             if not self.session.is_open:
                 return
-        if ask(self, "Iniciar ensaio",
-               f"O ensaio vai ler o firmware e a configuração atual e depois programar a "
+        if ask(self, "Iniciar procedimento",
+               f"O procedimento vai ler o firmware e a configuração atual e depois programar a "
                f"velocidade de reset de pan e tilt em {TARGET_RESET_SPEED} e GRAVAR com DS.\n\n"
                "No meio dele será pedido para desligar e religar a fonte do PTU.\n\n"
                "Iniciar?") != QMessageBox.StandardButton.Yes:
             return
-        self.prod_meta = {"app": APP_NAME, "version": APP_VERSION, "serie": self.serie.text().strip(),
-                          "operador": self.operador.text().strip(), "inicio": time.time(),
+        self.prod_meta = {**self._ident(), "inicio": time.time(),
                           "porta": self._port_desc(), "alvo": TARGET_RESET_SPEED}
         self.prod_verdict.clear()
         self._run("producao", production_steps(TARGET_RESET_SPEED))
@@ -1087,21 +1103,30 @@ class MainWindow(QMainWindow):
         if focus is not None:
             t.scrollToItem(t.item(focus, 0))
 
+    def _ident(self) -> dict:
+        return {"app": APP_NAME, "version": APP_VERSION, "modelo": self.modelo.text().strip(),
+                "serie": self.serie.text().strip(), "operador": self.operador.text().strip(),
+                "id": self.op_id.text().strip()}
+
     def _port_desc(self) -> str:
         t = self.session.transport
         return t.describe() if t is not None and self.session.is_open else self.port.currentText()
 
+    @staticmethod
+    def _safe(text: str) -> str:
+        return "".join(c if c.isalnum() or c in "-_" else "_" for c in text.strip())
+
     def _sheet_name(self, kind: str) -> str:
-        serie = "".join(c if c.isalnum() or c in "-_" else "_" for c in self.serie.text().strip()) or "SN"
-        return f"PTU-D300E_{serie}_{time.strftime('%Y%m%d-%H%M')}_{kind}.pdf"
+        serie = self._safe(self.serie.text()) or "SN"
+        return f"{self._safe(self.modelo.text()) or DEFAULT_MODEL}_{serie}_{time.strftime('%Y%m%d-%H%M')}_{kind}.pdf"
 
     def show_sheet(self) -> None:
         if self.running:
-            QMessageBox.information(self, APP_NAME, "Aguarde o fim do ensaio automático.")
+            QMessageBox.information(self, APP_NAME, "Aguarde o fim do procedimento automático.")
             return
         if self.op_mode == PROD:
             if self.prod_seq is None:
-                QMessageBox.information(self, APP_NAME, "Nenhum ensaio de produção feito ainda.")
+                QMessageBox.information(self, APP_NAME, "Nenhum procedimento de configuração e teste feito ainda.")
                 return
             self._open_prod_sheet()
             return
@@ -1116,12 +1141,11 @@ class MainWindow(QMainWindow):
     def _open_prod_sheet(self) -> None:
         if self.prod_seq is None:
             return
-        self._show_report("Folha de resultados — produção", production_sheet(self.prod_seq, self.prod_meta),
-                          self._sheet_name("producao"))
+        self._show_report("Folha de resultados — configuração e teste", production_sheet(self.prod_seq, self.prod_meta),
+                          self._sheet_name("configuracao-teste"))
 
     def _open_eng_sheet(self) -> None:
-        meta = {"app": APP_NAME, "version": APP_VERSION, "serie": self.serie.text().strip(),
-                "operador": self.operador.text().strip(), "gerado": time.time(),
+        meta = {**self._ident(), "gerado": time.time(),
                 "porta": self._port_desc(),
                 "trafego": f"TX {self.session.tx_bytes} B · RX {self.session.rx_bytes} B"}
         errors = [str(x) for _ts, d, x in self.lines if d == "ERRO"]
@@ -1165,8 +1189,8 @@ class MainWindow(QMainWindow):
         self.seq_table.setEnabled(not run)
         self.prod_start.setEnabled(not run)
         self.prod_cancel.setEnabled(run and self.seq_kind == "producao")
-        self.serie.setEnabled(not run)
-        self.operador.setEnabled(not run)
+        for w in (self.modelo, self.serie, self.operador, self.op_id):
+            w.setEnabled(not run)
         desc = self.session.transport.describe() if on else "Parado"  # type: ignore[union-attr]
         self.st_conn.setText(f'<span style="color:{theme.OK if on else theme.MUTED}">●</span> {desc}')
         self.st_log.setText(f"   Log: {self.log_path.name}" if self.log_file is not None and self.log_path else "")
@@ -1182,6 +1206,9 @@ class MainWindow(QMainWindow):
         except json.JSONDecodeError:
             self.input.history = []
         self.input.push("")
+        self.operador.setText(str(self.settings.value("operador", "")))
+        self.op_id.setText(str(self.settings.value("op_id", "")))
+        self.modelo.setText(str(self.settings.value("modelo", DEFAULT_MODEL)) or DEFAULT_MODEL)
         mode = str(self.settings.value("op_mode", ENG))
         self.set_op_mode(mode if mode in (ENG, PROD) else ENG)
 
@@ -1190,9 +1217,12 @@ class MainWindow(QMainWindow):
         self.settings.setValue("port", self.port.currentText())
         self.settings.setValue("baud", self.baud.currentText())
         self.settings.setValue("history", json.dumps(self.input.history[-50:]))
+        self.settings.setValue("operador", self.operador.text())
+        self.settings.setValue("op_id", self.op_id.text())
+        self.settings.setValue("modelo", self.modelo.text())
 
     def closeEvent(self, ev) -> None:  # noqa: N802
-        if self.running and ask(self, APP_NAME, "Há um ensaio em andamento. Interromper e fechar?") \
+        if self.running and ask(self, APP_NAME, "Há um procedimento em andamento. Interromper e fechar?") \
                 != QMessageBox.StandardButton.Yes:
             ev.ignore()
             return

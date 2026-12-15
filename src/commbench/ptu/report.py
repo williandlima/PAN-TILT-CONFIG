@@ -94,6 +94,26 @@ def _firmware(seq: Sequencer | None) -> str:
     return " · ".join(parts) or "não lida"
 
 
+def _ident(meta: dict, start_key: str, end_key: str | None) -> list[tuple[str, str]]:
+    """Dados do pan-tilt e do responsável; data e hora vêm do relógio do PC."""
+    t0, t1 = meta.get(start_key), meta.get(end_key) if end_key else None
+    hora = _clock(t0) + (f" às {_clock(t1)}" if t1 else "")
+    return [("Modelo / PN", _e(meta.get("modelo") or "—")),
+            ("Nº de série do PTU", _e(meta.get("serie") or "—")),
+            ("Operador", _e(meta.get("operador") or "—")),
+            ("ID", _e(meta.get("id") or "—")),
+            ("Data", _day(t0)),
+            ("Hora", hora if t0 else "—")]
+
+
+def _day(ts: float | None) -> str:
+    return datetime.fromtimestamp(ts).strftime("%d/%m/%Y") if ts else "—"
+
+
+def _clock(ts: float | None) -> str:
+    return datetime.fromtimestamp(ts).strftime("%H:%M:%S") if ts else "—"
+
+
 def _signatures() -> str:
     return ('<br><table width="100%" cellpadding="14" cellspacing="0" border="1" '
             'style="border-collapse:collapse; border-color:#999"><tr>'
@@ -103,7 +123,7 @@ def _signatures() -> str:
 
 # =================================================================== produção
 def production_sheet(seq: Sequencer, meta: dict) -> str:
-    """Folha de produção: o ensaio passou ou não, e onde falhou."""
+    """Folha do modo produção: o procedimento de configuração e teste passou ou não, e onde falhou."""
     ensaio = [s for s in seq.steps if s.grupo != "inicial"]
     rows = []
     for i, s in enumerate(ensaio, 1):
@@ -116,15 +136,13 @@ def production_sheet(seq: Sequencer, meta: dict) -> str:
     ok = sum(1 for s in ensaio if s.status == OK)
     sub = (f"{ok} de {len(ensaio)} etapas aprovadas — velocidade de reset RTS/RPS = "
            f"{meta.get('alvo', TARGET_RESET_SPEED)}, gravada com DS")
-    return (_HEAD + _title("Folha de resultados — PRODUÇÃO", meta.get("app", ""), meta.get("version", ""))
+    return (_HEAD + _title("Folha de resultados — CONFIGURAÇÃO E TESTE", meta.get("app", ""), meta.get("version", ""))
             + _verdict(seq.verdict, sub)
-            + _kv([("Nº de série do PTU", _e(meta.get("serie") or "—")),
-                   ("Operador", _e(meta.get("operador") or "—")),
-                   ("Início / fim", f"{_when(meta.get('inicio'))} / {_when(meta.get('fim'))}"),
+            + _kv(_ident(meta, "inicio", "fim") + [
                    ("Porta", _e(meta.get("porta", "—"))),
                    ("Firmware", _firmware(seq))])
             + _failures([_step_fail(s) for s in seq.failures()])
-            + "<h3>Etapas do ensaio (procedimento PTC)</h3>"
+            + "<h3>Etapas do procedimento de configuração e teste (PTC)</h3>"
             + _table(["#", "Etapa", "Comando", "Esperado", "Obtido", "Resultado"], rows, [4, 26, 14, 16, 26, 14])
             + "<h3>Configuração encontrada no início</h3>"
             + _table(["Parâmetro", "Comando", "Valor lido", "Leitura"], irows, [38, 14, 32, 16])
@@ -167,9 +185,7 @@ def engineering_sheet(meta: dict, initial: Sequencer | None, final: Sequencer | 
     verdict = "COM FALHAS" if fails else "CONCLUÍDO"
     return (_HEAD + _title("Folha de resultados — ENGENHARIA", meta.get("app", ""), meta.get("version", ""))
             + _verdict(verdict, stats)
-            + _kv([("Nº de série do PTU", _e(meta.get("serie") or "—")),
-                   ("Responsável", _e(meta.get("operador") or "—")),
-                   ("Gerada em", _when(meta.get("gerado"))),
+            + _kv(_ident(meta, "gerado", None) + [
                    ("Porta", _e(meta.get("porta", "—"))),
                    ("Tráfego", _e(meta.get("trafego", "—"))),
                    ("Firmware", _firmware(initial)),

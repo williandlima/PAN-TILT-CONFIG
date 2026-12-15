@@ -114,12 +114,32 @@ def test_production_refused_command_stops_before_ds(make_win):
     assert w.pending_ds                           # RTS500 foi aceito e não gravado: avisa ao fechar
 
 
-def test_production_requires_serial_and_operator(make_win):
+def test_production_requires_serial_but_not_operator(make_win):
     from commbench.ptu.app import PROD
     fake = FakePtu()
     w = make_win(fake, PROD)
-    w.start_production()
+    w.operador.setText("Fulano")
+    w.start_production()                          # sem nº de série: não começa
     assert not w.running and not w.session.is_open and fake.received == []
+    w.operador.clear()
+    w.op_id.clear()
+    w.serie.setText("SN9")                        # operador e ID são opcionais
+    w.start_production()
+    assert w.running
+
+
+def test_sheet_has_pan_tilt_data_and_automatic_date(make_win):
+    import re
+    from commbench.ptu.app import PROD
+    fake = FakePtu()
+    w = make_win(fake, PROD)
+    w.op_id.setText("OF-778")
+    run_production(w, fake)
+    html = w.report_dlg.html
+    assert "CONFIGURAÇÃO E TESTE" in html and "PRODUÇÃO" not in html
+    assert "PTU-D300E" in html and "OF-778" in html and "SN 1234" in html
+    assert time.strftime("%d/%m/%Y") in html
+    assert re.search(r"\d\d:\d\d:\d\d às \d\d:\d\d:\d\d", html)
 
 
 def test_manual_commands_blocked_and_halt_cancels_run(make_win):
@@ -176,3 +196,4 @@ def test_sheet_saves_valid_pdf(make_win, tmp_path):
     pdf = out.with_suffix(".pdf")
     assert pdf.read_bytes()[:5] == b"%PDF-" and pdf.stat().st_size > 2000
     assert w.report_dlg.default.name.startswith("PTU-D300E_SN_1234_")
+    assert w.report_dlg.default.name.endswith("_configuracao-teste.pdf")
