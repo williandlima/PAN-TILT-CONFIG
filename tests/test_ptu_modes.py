@@ -1,0 +1,178 @@
+"""Janela × PTU falso: modo produção (ensaio automático) e modo engenharia
+(leitura inicial ao conectar), folhas de resultados e PDF."""
+
+import os
+import threading
+import time
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from fake_ptu import FakePtu  # noqa: E402
+
+
+@pytest.fixture
+def make_win(tmp_path, monkeypatch):
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QApplication, QMessageBox
+    QSettings.setDefaultFormat(QSettings.Format.IniFormat)
+    QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, str(tmp_path / "ini"))
+    import commbench.ptu.app as ptu_app
+    monkeypatch.setattr(ptu_app, "ask", lambda *a, **k: QMessageBox.StandardButton.Yes)
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: None))
+    monkeypatch.setattr(ptu_app.MainWindow, "_docs_dir", lambda self: tmp_path)
+    app = QApplication.instance() or QApplication([])
+    from commbench.gui import theme
+    theme.apply(app)
+    made = []
+
+    def make(fake: FakePtu, mode: str):
+        w = ptu_app.MainWindow()
+        w._save_settings = lambda: None
+        w.show()
+        w.set_op_mode(mode)
+        w.port.setEditText(fake.url)
+        made.append((w, fake))
+        return w
+    yield make
+    for w, fake in made:
+        w.cancel_run()
+        w.session.close()
+        w.dirty = False
+        w.pending_ds = False
+        if w.report_dlg is not None:
+            w.report_dlg.close()
+        w.close()
+        fake.close()
+
+
+def pump(seconds, until):
+    from PySide6.QtWidgets import QApplication
+    end = time.time() + seconds
+    while time.time() < end:
+        QApplication.processEvents()
+        if until():
+            return True
+        time.sleep(0.01)
+    return until()
+
+
+def run_production(w, fake):
+    from commbench.ptu.app import PROD
+    w.serie.setText("SN 1234")
+    w.operador.setText("Teste")
+    w.start_production()
+    assert w.running and w.seq_kind == "producao"
+    # o ensaio para no passo de religar e pede ao operador
+    if pump(10, lambda: w.seq.state == "operador" or not w.running) and w.running:
+        assert w.prod_prompt.isVisible() and "DESLIGUE" in w.prod_prompt.text()
+        threading.Thread(target=fake.power_cycle, daemon=True).start()
+    assert pump(10, lambda: not w.running), [s.status for s in w.seq.steps]
+    assert w.op_mode == PROD
+    pump(0.2, lambda: False)                      # a folha abre no próximo ciclo
+
+
+def test_production_runs_procedure_in_order_and_passes(make_win):
+    from commbench.ptu.app import PROD
+    fake = FakePtu()
+    w = make_win(fake, PROD)
+    run_production(w, fake)
+    assert w.prod_seq.verdict == "APROVADO"
+    # ordem do documento: firmware e configuração atual ANTES de programar
+    rx = fake.received
+    assert rx[0] == "V" and rx.index("RTS") < rx.index("RTS500")
+    assert rx[rx.index("RTS500"):] == ["RTS500", "RPS500", "RTS", "RPS", "DS", "RTS", "RPS"]
+    assert fake.saved == {"RTS": 500, "RPS": 500}
+    assert w.report_dlg is not None and w.report_dlg.isVisible()
+    assert "APROVADO" in w.report_dlg.html and "Nenhuma falha detectada" in w.report_dlg.html
+    assert "SN 1234" in w.report_dlg.html and "3.5.0" in w.report_dlg.html
+    assert not w.pending_ds                       # DS aceito
+
+
+def test_production_failure_shows_on_sheet(make_win):
+    from commbench.ptu.app import PROD
+    fake = FakePtu(ds_saves=False)                # DS responde '*' mas não grava
+    w = make_win(fake, PROD)
+    run_production(w, fake)
+    assert w.prod_seq.verdict == "REPROVADO"
+    html = w.report_dlg.html
+    assert "REPROVADO" in html and "esperado 500" in html
+    assert "Nenhuma falha detectada" not in html
+    assert "REPROVADO" in w.prod_verdict.text()
+
+
+def test_production_refused_command_stops_before_ds(make_win):
+    from commbench.ptu.app import PROD
+    fake = FakePtu(refuse={"RPS500"})
+    w = make_win(fake, PROD)
+    run_production(w, fake)
+    assert w.prod_seq.verdict == "REPROVADO"
+    assert "DS" not in fake.received
+    assert "NÃO EXECUTADO" in w.report_dlg.html
+    assert w.pending_ds                           # RTS500 foi aceito e não gravado: avisa ao fechar
+
+
+def test_production_requires_serial_and_operator(make_win):
+    from commbench.ptu.app import PROD
+    fake = FakePtu()
+    w = make_win(fake, PROD)
+    w.start_production()
+    assert not w.running and not w.session.is_open and fake.received == []
+
+
+def test_manual_commands_blocked_and_halt_cancels_run(make_win):
+    from commbench.ptu.app import PROD
+    fake = FakePtu(silent={"V"})                  # fica parado no 1º passo
+    w = make_win(fake, PROD)
+    w.serie.setText("1")
+    w.operador.setText("x")
+    w.start_production()
+    assert w.running
+    assert not w.input.isEnabled() and not w.connect_btn.isEnabled()
+    assert w.send_text("PP", quiet=True) is False  # a resposta seria tomada como a do ensaio
+    w.halt(quiet=True)
+    assert not w.running and w.seq.verdict == "INTERROMPIDO"
+    assert pump(3, lambda: "H" in fake.received)
+    assert w.input.isEnabled()
+
+
+def test_engineering_reads_firmware_and_config_on_connect(make_win):
+    from commbench.ptu.app import ENG
+    fake = FakePtu()
+    w = make_win(fake, ENG)
+    w.toggle_connection()
+    assert pump(10, lambda: w.eng_initial is not None)
+    assert fake.received[:3] == ["V", "RTS", "RPS"]
+    assert w.eng_initial.verdict == "CONCLUÍDO"
+    assert "Firmware v3.5.0" in w.st_pos.text()
+    assert w.input.isEnabled()
+
+
+def test_engineering_sheet_compares_and_shows_pending_ds(make_win):
+    from commbench.ptu.app import ENG
+    fake = FakePtu()
+    w = make_win(fake, ENG)
+    w.toggle_connection()
+    assert pump(10, lambda: w.eng_initial is not None)
+    assert w.send_text("RTS500", quiet=True)
+    assert pump(3, lambda: w.pending_ds)
+    w.show_sheet()                                # lê a configuração final e abre a folha
+    assert pump(10, lambda: w.report_dlg is not None)
+    html = w.report_dlg.html
+    assert "ENGENHARIA" in html and "alterado" in html
+    assert "DS" in html and "NÃO gravados" in html
+    assert "RTS500" in html
+
+
+def test_sheet_saves_valid_pdf(make_win, tmp_path):
+    from commbench.ptu.app import PROD
+    fake = FakePtu()
+    w = make_win(fake, PROD)
+    run_production(w, fake)
+    out = tmp_path / "folha"
+    assert w.report_dlg.save_pdf(out)
+    pdf = out.with_suffix(".pdf")
+    assert pdf.read_bytes()[:5] == b"%PDF-" and pdf.stat().st_size > 2000
+    assert w.report_dlg.default.name.startswith("PTU-D300E_SN_1234_")

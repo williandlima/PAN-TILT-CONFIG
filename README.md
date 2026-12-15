@@ -46,6 +46,14 @@ Software de **configuração e comando** do pan-tilt por comandos ASCII (DPCL da
 Opera como o Docklight no procedimento de referência (configuração da velocidade de
 reset RPS/RTS):
 
+- **Dois modos** (ENGENHARIA / PRODUÇÃO, no alto da janela):
+  - *Engenharia*: ao iniciar a comunicação lê a versão do firmware e a configuração
+    atual; depois teclado e sequências livres. **Folha de engenharia**: configuração
+    início × final, cada comando com resposta e tempo, erros, DS pendente.
+  - *Produção*: **Iniciar ensaio** executa o procedimento sozinho (lê firmware e
+    configuração → RTS500 → RPS500 → confere → DS → religar a fonte → confere) e
+    abre a **folha de produção** com APROVADO/REPROVADO e as falhas.
+  - As duas folhas podem ser só visualizadas ou salvas em **PDF**.
 - **Porta**: COM do conversor RS-485, 9600 baud, 8-N-1, sem controle de fluxo
   (padrão de fábrica). **Iniciar / Parar comunicação.**
 - **Comunicação**: tudo que passa no barramento, no formato do Docklight

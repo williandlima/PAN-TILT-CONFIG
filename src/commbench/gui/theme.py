@@ -68,6 +68,8 @@ QPushButton:checked, QToolButton:checked {{ border: 1px solid {ORANGE}; color: {
 QPushButton#Primary {{ background: {ORANGE}; border-color: {ORANGE}; color: {BG}; font-weight: 700; }}
 QPushButton#Primary:hover {{ background: {ORANGE_HI}; }}
 QPushButton#Primary:pressed {{ background: {ORANGE_LO}; }}
+QPushButton#ModeButton {{ font-weight: 700; padding: 6px 14px; }}
+QPushButton#ModeButton:checked {{ background: {ORANGE}; border-color: {ORANGE}; color: {BG}; }}
 QPushButton#Danger {{ background: {PANEL2}; border-color: {ERROR}; color: {ERROR}; font-weight: 700; }}
 
 QComboBox, QLineEdit, QSpinBox, QDoubleSpinBox {{

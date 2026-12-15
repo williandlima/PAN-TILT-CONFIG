@@ -12,17 +12,20 @@ Opera como o Docklight no procedimento de referência (PTC RPS/RTS, rev 01):
 import html
 import json
 import sys
+import time
 from datetime import datetime
 from functools import partial
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QSettings, Qt, QTimer
-from PySide6.QtGui import QAction, QIcon, QKeySequence, QPixmap
+from PySide6.QtCore import QByteArray, QMarginsF, QSettings, Qt, QTimer
+from PySide6.QtGui import (QAction, QBrush, QColor, QIcon, QKeySequence, QPageLayout, QPageSize, QPdfWriter, QPixmap,
+                           QTextDocument)
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QDialog,
                                QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout,
                                QHeaderView, QInputDialog, QLabel, QLineEdit, QMainWindow,
-                               QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QStyle,
-                               QTabBar, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+                               QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QStackedWidget,
+                               QStyle, QTabBar, QTableWidget, QTableWidgetItem, QTextBrowser,
+                               QVBoxLayout, QWidget, QButtonGroup)
 
 from commbench.core.clock import now
 from commbench.core.records import Direction
@@ -36,15 +39,21 @@ from commbench.ptu.docklight import (CRLF, MODES, RxChunker, changes_setting, co
 from commbench.ptu.dpcl import ResponseTracker
 from commbench.ptu.commands import COMANDOS, FONTES, first_token
 from commbench.ptu.project import DEFAULT_SEQUENCES, EXT, Project
+from commbench.ptu.report import engineering_sheet, production_sheet
+from commbench.ptu.runner import (AVISO, EXECUTANDO, FALHA, NAO_EXEC, OK, TARGET_RESET_SPEED,
+                                  Sequencer, production_steps, reading_steps)
 from commbench.transports.serial_t import SerialConfig, SerialTransport, list_serial_ports
 
 APP_NAME = "PAN-TILT CONFIG"
-APP_VERSION = "0.4.2"
+APP_VERSION = "0.5.0"
 BAUDS = ["9600", "19200", "38400", "57600", "115200"]
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
 FILE_FILTER = f"Projeto PAN-TILT CONFIG (*{EXT});;Todos os arquivos (*)"
 LOGO_HEIGHT = 58         # logo com o nome: grande o bastante para ler de longe na bancada
-MAX_LINES = 20000          # histórico guardado para trocar ASCII/HEX/... sem perder nada
+MAX_LINES = 20000
+ENG, PROD = "Engenharia", "Produção"
+STATUS_COLOR = {OK: theme.OK, FALHA: theme.ERROR, AVISO: theme.ORANGE, EXECUTANDO: theme.RX,
+                NAO_EXEC: theme.MUTED}          # histórico guardado para trocar ASCII/HEX/... sem perder nada
 
 
 # O zip portátil não leva as traduções do Qt: sem isto os botões saem em
@@ -150,6 +159,58 @@ class CommandsDialog(QDialog):
             self.accept()
 
 
+class ReportDialog(QDialog):
+    """Mostra a folha de resultados; "Salvar PDF" grava o mesmo conteúdo em PDF."""
+
+    def __init__(self, title: str, html_text: str, default_name: str, folder: Path, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.resize(900, 820)
+        self.html = html_text
+        self.default = folder / default_name
+        self.saved: Path | None = None
+        lay = QVBoxLayout(self)
+        self.view = QTextBrowser()
+        self.view.setStyleSheet("QTextBrowser { background: #FFFFFF; color: #111111; }")
+        self.view.setHtml(html_text)
+        lay.addWidget(self.view, 1)
+        bb = QDialogButtonBox()
+        bb.addButton("Salvar PDF…", QDialogButtonBox.ButtonRole.ActionRole).clicked.connect(self.ask_pdf)
+        bb.addButton("Fechar", QDialogButtonBox.ButtonRole.RejectRole).clicked.connect(self.reject)
+        lay.addWidget(bb)
+
+    def ask_pdf(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(self, "Salvar folha em PDF", str(self.default), "PDF (*.pdf)")
+        if path:
+            self.save_pdf(Path(path))
+
+    def save_pdf(self, path: Path) -> bool:
+        if path.suffix.lower() != ".pdf":
+            path = path.with_suffix(".pdf")
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            write_pdf(self.html, path)
+        except OSError as exc:
+            QMessageBox.warning(self, "Salvar PDF", f"Não foi possível gravar\n{path}\n\n{exc}")
+            return False
+        self.saved = path
+        QMessageBox.information(self, "Salvar PDF", f"Folha salva em\n{path}")
+        return True
+
+
+def write_pdf(html_text: str, path: Path) -> None:
+    """A4 com margens de 15 mm. Só QtGui (QPdfWriter): o zip portátil não leva o QtPrintSupport."""
+    writer = QPdfWriter(str(path))
+    writer.setPageSize(QPageSize(QPageSize.PageSizeId.A4))
+    writer.setPageMargins(QMarginsF(15, 15, 15, 15), QPageLayout.Unit.Millimeter)
+    writer.setTitle(path.stem)
+    doc = QTextDocument()
+    doc.setHtml(html_text)
+    doc.print_(writer)
+    if not path.exists():
+        raise OSError("o arquivo PDF não foi criado")
+
+
 class SequenceDialog(QDialog):
     def __init__(self, name: str = "", sequence: str = "", parent=None) -> None:
         super().__init__(parent)
@@ -207,6 +268,15 @@ class MainWindow(QMainWindow):
         # Algum parâmetro mudou no PTU ('*' a um comando de configuração) e o DS
         # ainda não foi aceito: sem DS, o valor se perde ao desligar o PTU.
         self.pending_ds = False
+        self.op_mode = ENG
+        self.seq: Sequencer | None = None          # ensaio automático em andamento (ou o último)
+        self.seq_kind = ""                         # "inicial" | "final" | "producao"
+        self.eng_initial: Sequencer | None = None  # leitura inicial do modo engenharia
+        self.eng_final: Sequencer | None = None
+        self.prod_seq: Sequencer | None = None      # último ensaio de produção
+        self.prod_meta: dict = {}
+        self.report_dlg: ReportDialog | None = None
+        self._after_final = False                  # abrir a folha quando a leitura final acabar
 
         self._menu()
         central = QWidget()
@@ -216,10 +286,18 @@ class MainWindow(QMainWindow):
         root.addWidget(self._topbar())
         split = QSplitter(Qt.Orientation.Horizontal)
         split.setChildrenCollapsible(False)
-        split.addWidget(self._sequences_panel())
+        left = QWidget()
+        ll = QVBoxLayout(left)
+        ll.setContentsMargins(0, 0, 0, 0)
+        ll.addWidget(self._ident_panel())
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self._sequences_panel())
+        self.stack.addWidget(self._production_panel())
+        ll.addWidget(self.stack, 1)
+        split.addWidget(left)
         split.addWidget(self._comm_panel())
         split.setStretchFactor(1, 1)
-        split.setSizes([400, 880])
+        split.setSizes([480, 800])
         wrap = QWidget()
         wl = QVBoxLayout(wrap)
         wl.setContentsMargins(8, 8, 8, 8)
@@ -236,7 +314,7 @@ class MainWindow(QMainWindow):
             self.statusBar().addWidget(w)
         self.statusBar().addPermanentWidget(self.st_count)
 
-        self._action("Esc", lambda: self.send_text("H", quiet=True))
+        self._action("Esc", lambda: self.halt(quiet=True))
         for i in range(12):
             self._action(f"F{i + 1}", partial(self.send_sequence, i))
         self.timer = QTimer(self, interval=30, timeout=self._tick)
@@ -263,7 +341,18 @@ class MainWindow(QMainWindow):
             a.setShortcut(QKeySequence(key))
             a.triggered.connect(lambda _=False, f=fn: f())
         m.addSeparator()
+        a = m.addAction("Folha de resultados…")
+        a.setShortcut(QKeySequence("Ctrl+R"))
+        a.triggered.connect(lambda: self.show_sheet())
+        m.addSeparator()
         m.addAction("Sair").triggered.connect(self.close)
+        md = self.menuBar().addMenu("&Modo")
+        self.mode_actions = {}
+        for name, key in ((ENG, "Ctrl+1"), (PROD, "Ctrl+2")):
+            a = md.addAction(f"Modo {name.lower()}")
+            a.setShortcut(QKeySequence(key))
+            a.triggered.connect(lambda _=False, n=name: self.set_op_mode(n))
+            self.mode_actions[name] = a
         sq = self.menuBar().addMenu("&Sequências")
         sq.addAction("Nova sequência…").triggered.connect(lambda: self.add_sequence())
         sq.addAction("Limpar todas as sequências…").triggered.connect(lambda: self.clear_sequences())
@@ -294,7 +383,21 @@ class MainWindow(QMainWindow):
         else:
             logo.setText(f"<b style='color:{theme.ORANGE};font-size:22pt'>{APP_NAME}</b>")
         lay.addWidget(logo)
-        lay.addSpacing(16)
+        lay.addSpacing(12)
+        self.mode_group = QButtonGroup(self)
+        self.mode_btns = {}
+        for name, tip in ((ENG, "Comandos e sequências editáveis; lê firmware e configuração ao iniciar"),
+                          (PROD, "Configuração e testes automáticos, na sequência do procedimento")):
+            b = QPushButton(name.upper())
+            b.setObjectName("ModeButton")
+            b.setCheckable(True)
+            b.setToolTip(tip)
+            b.clicked.connect(lambda _=False, n=name: self.set_op_mode(n))
+            self.mode_group.addButton(b)
+            self.mode_btns[name] = b
+            lay.addWidget(b)
+        self.mode_btns[ENG].setChecked(True)
+        lay.addSpacing(12)
         lay.addWidget(QLabel("Porta"))
         self.port = QComboBox(editable=True)
         self.port.setMinimumWidth(150)
@@ -333,10 +436,73 @@ class MainWindow(QMainWindow):
         self.halt_btn = QPushButton("■  PARAR (Esc)")
         self.halt_btn.setObjectName("Danger")
         self.halt_btn.setToolTip("Envia H: para os dois eixos")
-        self.halt_btn.clicked.connect(lambda: self.send_text("H"))
+        self.halt_btn.clicked.connect(lambda: self.halt())
         lay.addWidget(self.halt_btn)
         self._refresh_ports()
         return bar
+
+    def _ident_panel(self) -> QWidget:
+        panel = Panel()
+        lay = panel.body
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Nº de série"))
+        self.serie = QLineEdit()
+        self.serie.setPlaceholderText("do PTU em ensaio")
+        row.addWidget(self.serie, 1)
+        row.addWidget(QLabel("Operador"))
+        self.operador = QLineEdit()
+        row.addWidget(self.operador, 1)
+        lay.addLayout(row)
+        return panel
+
+    def _production_panel(self) -> QWidget:
+        panel = Panel()
+        lay = panel.body
+        lay.addWidget(section_title("Ensaio de produção"))
+        info = QLabel(f"Automático, na ordem do procedimento: lê firmware e configuração atual, "
+                      f"programa RTS/RPS = {TARGET_RESET_SPEED}, confere, grava com DS, pede para "
+                      f"religar o PTU e confere de novo.")
+        info.setWordWrap(True)
+        info.setStyleSheet(f"color:{theme.MUTED}")
+        lay.addWidget(info)
+        row = QHBoxLayout()
+        self.prod_start = QPushButton("▶  Iniciar ensaio")
+        self.prod_start.setObjectName("Primary")
+        self.prod_start.clicked.connect(lambda: self.start_production())
+        row.addWidget(self.prod_start)
+        self.prod_cancel = QPushButton("Cancelar ensaio")
+        self.prod_cancel.clicked.connect(lambda: self.cancel_run())
+        row.addWidget(self.prod_cancel)
+        row.addStretch(1)
+        lay.addLayout(row)
+        self.prod_prompt = QLabel()
+        self.prod_prompt.setWordWrap(True)
+        self.prod_prompt.setStyleSheet(f"background:{theme.ORANGE};color:#0B1A30;font-weight:bold;"
+                                       "padding:10px;border-radius:6px;font-size:11pt")
+        self.prod_prompt.hide()
+        lay.addWidget(self.prod_prompt)
+        self.prod_table = QTableWidget(0, 4)
+        self.prod_table.setHorizontalHeaderLabels(["#", "Etapa", "Obtido", "Resultado"])
+        hh = self.prod_table.horizontalHeader()
+        hh.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        hh.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        hh.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
+        hh.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        self.prod_table.setColumnWidth(2, 150)
+        self.prod_table.setWordWrap(True)
+        self.prod_table.setTextElideMode(Qt.TextElideMode.ElideNone)
+        self.prod_table.verticalHeader().setVisible(False)
+        self.prod_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.prod_table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        lay.addWidget(self.prod_table, 1)
+        self.prod_verdict = QLabel()
+        self.prod_verdict.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lay.addWidget(self.prod_verdict)
+        b = QPushButton("Ver folha de resultados")
+        b.clicked.connect(lambda: self.show_sheet())
+        lay.addWidget(b)
+        self._fill_prod_table(production_steps())
+        return panel
 
     def _sequences_panel(self) -> QWidget:
         panel = Panel()
@@ -367,6 +533,10 @@ class MainWindow(QMainWindow):
             if len(buttons) == 2:
                 row.addStretch(1)
             lay.addLayout(row)
+        sheet = QPushButton("Folha de engenharia")
+        sheet.setToolTip("Lê a configuração final e mostra a folha técnica (pode salvar em PDF)")
+        sheet.clicked.connect(lambda: self.show_sheet())
+        lay.addWidget(sheet)
         tip = QLabel("▶ ou F1…F12 envia · duplo clique edita · <b>?</b> = valor digitado no envio")
         tip.setStyleSheet(f"color:{theme.MUTED}")
         tip.setWordWrap(True)
@@ -439,9 +609,13 @@ class MainWindow(QMainWindow):
                 QMessageBox.warning(self, "Não foi possível iniciar", f"{port or '(sem porta)'}:\n\n{exc}")
                 return
             self._save_settings()
+            # Modo engenharia: começa lendo firmware e configuração atual. Uma porta de
+            # eco (loop://) não responde como o PTU, então não há o que ler nela.
+            if self.op_mode == ENG and not port.lower().startswith("loop://"):
+                QTimer.singleShot(150, self.start_initial_reading)
         self._update_state()
 
-    def send_text(self, text: str, quiet: bool = False) -> bool:
+    def send_text(self, text: str, quiet: bool = False, confirm: bool = True) -> bool:
         """Envia `text` + <CR><LF>. Comandos duradouros (DS, DF, R) pedem confirmação."""
         text = text.strip()
         if not text:
@@ -450,18 +624,26 @@ class MainWindow(QMainWindow):
             if not quiet:
                 QMessageBox.information(self, APP_NAME, "Clique em Iniciar comunicação primeiro.")
             return False
+        if self.running and confirm:
+            # comando manual no meio do ensaio: a resposta seria tomada como a do ensaio
+            if not quiet:
+                QMessageBox.information(self, APP_NAME, "Aguarde o fim do ensaio automático.")
+            return False
         try:
             payload = (text + CRLF).encode("ascii")
         except UnicodeEncodeError:
             QMessageBox.warning(self, APP_NAME, "Só caracteres ASCII podem ser enviados.")
             return False
-        warn = needs_confirmation(text)
+        warn = needs_confirmation(text) if confirm else ""
         if warn and ask(self, f"Enviar {text}?", warn) != QMessageBox.StandardButton.Yes:
             return False
         try:
             self.session.send(payload)
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.warning(self, APP_NAME, f"Falha no envio:\n\n{exc}")
+            if quiet:
+                self._add(now(), "ERRO", f"Falha no envio de {text}: {exc}")
+            else:
+                QMessageBox.warning(self, APP_NAME, f"Falha no envio:\n\n{exc}")
             return False
         self.tracker.sent(text)
         return True
@@ -730,6 +912,10 @@ class MainWindow(QMainWindow):
                 self.log_file.flush()
             except OSError as exc:
                 self._log_failed(exc)
+        if d == "RX" and self.running:
+            # antes do filtro de reset: no passo de religar, o ensaio espera a mensagem
+            # de partida inteira, até o '*' final de "Initializing...!T!T!P!P*"
+            self.seq.on_line(data.decode("ascii", "replace"), time.monotonic())  # type: ignore[union-attr]
         if d == "RX" and not is_reset_progress(data):
             text = data.decode("ascii", "replace")
             cmd = self.tracker.received(text)
@@ -777,6 +963,9 @@ class MainWindow(QMainWindow):
                     self.session.close()
                     self._update_state()
         self._flush_rx()
+        if self.running:
+            self.seq.poll(time.monotonic())  # type: ignore[union-attr]
+        self.tracker.expire()
         self.st_count.setText(f'<span style="color:{theme.ORANGE}">TX</span> {self.session.tx_bytes} B   '
                               f'<span style="color:{theme.RX}">RX</span> {self.session.rx_bytes} B')
 
@@ -786,6 +975,165 @@ class MainWindow(QMainWindow):
             return
         fmt = lambda v: "—" if v is None else str(v)  # noqa: E731
         self.st_pos.setText(f"   Pan {fmt(st.pan_counts)} · Tilt {fmt(st.tilt_counts)} (contagens)")
+
+    # ================================================================ modos e ensaios
+    @property
+    def running(self) -> bool:
+        return self.seq is not None and self.seq.running
+
+    def set_op_mode(self, mode: str) -> None:
+        if self.running:
+            self.mode_btns[self.op_mode].setChecked(True)
+            return
+        self.op_mode = mode
+        self.mode_btns[mode].setChecked(True)
+        self.stack.setCurrentIndex(0 if mode == ENG else 1)
+        self.settings.setValue("op_mode", mode)
+        self._update_state()
+
+    def halt(self, quiet: bool = False) -> None:
+        """PARAR sempre funciona: no meio de um ensaio, o ensaio é interrompido antes."""
+        if self.running:
+            self.cancel_run("interrompido com PARAR (H)")
+        self.send_text("H", quiet=quiet)
+
+    def _run(self, kind: str, steps) -> None:
+        self.seq_kind = kind
+        self.seq = Sequencer(steps, lambda c: self.send_text(c, quiet=True, confirm=False),
+                             self._seq_changed)
+        self.seq.start(time.monotonic())
+        self._update_state()
+
+    def start_initial_reading(self) -> None:
+        if not self.session.is_open or self.running:
+            return
+        self.eng_initial = self.eng_final = None
+        self.st_pos.setText("   Lendo firmware e configuração atual do PTU…")
+        self._run("inicial", reading_steps("inicial", with_version=True))
+
+    def start_production(self) -> None:
+        if self.running:
+            return
+        if not self.serie.text().strip() or not self.operador.text().strip():
+            QMessageBox.information(self, "Ensaio de produção",
+                                    "Preencha o Nº de série do PTU e o Operador antes de iniciar.")
+            return
+        if not self.session.is_open:
+            self.toggle_connection()
+            if not self.session.is_open:
+                return
+        if ask(self, "Iniciar ensaio",
+               f"O ensaio vai ler o firmware e a configuração atual e depois programar a "
+               f"velocidade de reset de pan e tilt em {TARGET_RESET_SPEED} e GRAVAR com DS.\n\n"
+               "No meio dele será pedido para desligar e religar a fonte do PTU.\n\n"
+               "Iniciar?") != QMessageBox.StandardButton.Yes:
+            return
+        self.prod_meta = {"app": APP_NAME, "version": APP_VERSION, "serie": self.serie.text().strip(),
+                          "operador": self.operador.text().strip(), "inicio": time.time(),
+                          "porta": self._port_desc(), "alvo": TARGET_RESET_SPEED}
+        self.prod_verdict.clear()
+        self._run("producao", production_steps(TARGET_RESET_SPEED))
+
+    def cancel_run(self, why: str = "cancelado pelo operador") -> None:
+        if self.running:
+            self.seq.cancel(time.monotonic(), why)  # type: ignore[union-attr]
+
+    def _seq_changed(self) -> None:
+        seq = self.seq
+        if seq is None:
+            return
+        if self.seq_kind == "producao":
+            self._fill_prod_table(seq.steps)
+            self.prod_prompt.setText(seq.prompt)
+            self.prod_prompt.setVisible(bool(seq.prompt))
+        if seq.state == "fim":
+            self._seq_finished(seq)
+        self._update_state()
+
+    def _seq_finished(self, seq: Sequencer) -> None:
+        if self.seq_kind == "inicial":
+            self.eng_initial = seq
+            fw = seq.data.get("firmware_v_num") or "?"
+            n = sum(1 for s in seq.steps if s.status == OK)
+            bad = len(seq.failures())
+            self.st_pos.setText(f"   Firmware v{fw} · configuração atual lida ({n} de {len(seq.steps)} "
+                                f"respostas{', ' + str(bad) + ' com falha' if bad else ''})")
+        elif self.seq_kind == "final":
+            self.eng_final = seq
+            if self._after_final:
+                self._after_final = False
+                QTimer.singleShot(0, self._open_eng_sheet)
+        elif self.seq_kind == "producao":
+            self.prod_seq = seq
+            self.prod_meta["fim"] = time.time()
+            color = theme.OK if seq.verdict == "APROVADO" else theme.ERROR
+            self.prod_verdict.setText(f'<b style="color:{color};font-size:16pt">{seq.verdict}</b>')
+            QTimer.singleShot(0, self._open_prod_sheet)
+
+    def _fill_prod_table(self, steps) -> None:
+        t = self.prod_table
+        t.setRowCount(len(steps))
+        for i, s in enumerate(steps):
+            res = s.status + (f" — {s.detalhe}" if s.detalhe else "")
+            for c, text in enumerate((str(i + 1), s.titulo, s.obtido, res)):
+                it = QTableWidgetItem(text)
+                if c == 3:
+                    it.setForeground(QBrush(QColor(STATUS_COLOR.get(s.status, theme.TEXT))))
+                t.setItem(i, c, it)
+        t.resizeRowsToContents()
+        focus = next((i for i, s in enumerate(steps) if s.status == EXECUTANDO), None)
+        if focus is None:   # terminado: mostra a primeira falha
+            focus = next((i for i, s in enumerate(steps) if s.status == FALHA), None)
+        if focus is not None:
+            t.scrollToItem(t.item(focus, 0))
+
+    def _port_desc(self) -> str:
+        t = self.session.transport
+        return t.describe() if t is not None and self.session.is_open else self.port.currentText()
+
+    def _sheet_name(self, kind: str) -> str:
+        serie = "".join(c if c.isalnum() or c in "-_" else "_" for c in self.serie.text().strip()) or "SN"
+        return f"PTU-D300E_{serie}_{time.strftime('%Y%m%d-%H%M')}_{kind}.pdf"
+
+    def show_sheet(self) -> None:
+        if self.running:
+            QMessageBox.information(self, APP_NAME, "Aguarde o fim do ensaio automático.")
+            return
+        if self.op_mode == PROD:
+            if self.prod_seq is None:
+                QMessageBox.information(self, APP_NAME, "Nenhum ensaio de produção feito ainda.")
+                return
+            self._open_prod_sheet()
+            return
+        # engenharia: a folha compara início × fim; com o PTU ligado, lê o fim agora
+        if self.session.is_open:
+            self._after_final = True
+            self.st_pos.setText("   Lendo a configuração final do PTU…")
+            self._run("final", reading_steps("final", with_version=False))
+        else:
+            self._open_eng_sheet()
+
+    def _open_prod_sheet(self) -> None:
+        if self.prod_seq is None:
+            return
+        self._show_report("Folha de resultados — produção", production_sheet(self.prod_seq, self.prod_meta),
+                          self._sheet_name("producao"))
+
+    def _open_eng_sheet(self) -> None:
+        meta = {"app": APP_NAME, "version": APP_VERSION, "serie": self.serie.text().strip(),
+                "operador": self.operador.text().strip(), "gerado": time.time(),
+                "porta": self._port_desc(),
+                "trafego": f"TX {self.session.tx_bytes} B · RX {self.session.rx_bytes} B"}
+        errors = [str(x) for _ts, d, x in self.lines if d == "ERRO"]
+        html_text = engineering_sheet(meta, self.eng_initial, self.eng_final, list(self.tracker.log),
+                                      errors, self.pending_ds)
+        self._show_report("Folha de resultados — engenharia", html_text, self._sheet_name("engenharia"))
+
+    def _show_report(self, title: str, html_text: str, name: str) -> None:
+        if self.report_dlg is not None:
+            self.report_dlg.close()
+        self.report_dlg = ReportDialog(title, html_text, name, self._docs_dir(), self)
+        self.report_dlg.show()
 
     # ================================================================ estado
     def _refresh_ports(self) -> None:
@@ -805,8 +1153,20 @@ class MainWindow(QMainWindow):
         self.connect_btn.style().polish(self.connect_btn)
         self.port.setEnabled(not on)
         self.baud.setEnabled(not on)
-        self.ds_btn.setEnabled(on)
+        run = self.running
+        self.ds_btn.setEnabled(on and not run)
         self.halt_btn.setEnabled(on)
+        self.connect_btn.setEnabled(not run)
+        for b in self.mode_btns.values():
+            b.setEnabled(not run)
+        for a in self.mode_actions.values():
+            a.setEnabled(not run)
+        self.input.setEnabled(not run)
+        self.seq_table.setEnabled(not run)
+        self.prod_start.setEnabled(not run)
+        self.prod_cancel.setEnabled(run and self.seq_kind == "producao")
+        self.serie.setEnabled(not run)
+        self.operador.setEnabled(not run)
         desc = self.session.transport.describe() if on else "Parado"  # type: ignore[union-attr]
         self.st_conn.setText(f'<span style="color:{theme.OK if on else theme.MUTED}">●</span> {desc}')
         self.st_log.setText(f"   Log: {self.log_path.name}" if self.log_file is not None and self.log_path else "")
@@ -822,6 +1182,8 @@ class MainWindow(QMainWindow):
         except json.JSONDecodeError:
             self.input.history = []
         self.input.push("")
+        mode = str(self.settings.value("op_mode", ENG))
+        self.set_op_mode(mode if mode in (ENG, PROD) else ENG)
 
     def _save_settings(self) -> None:
         self.settings.setValue("geometry", self.saveGeometry())
@@ -830,6 +1192,11 @@ class MainWindow(QMainWindow):
         self.settings.setValue("history", json.dumps(self.input.history[-50:]))
 
     def closeEvent(self, ev) -> None:  # noqa: N802
+        if self.running and ask(self, APP_NAME, "Há um ensaio em andamento. Interromper e fechar?") \
+                != QMessageBox.StandardButton.Yes:
+            ev.ignore()
+            return
+        self.cancel_run("programa fechado")
         if not self._confirm_discard() or not self._confirm_pending_ds("Fechar o programa"):
             ev.ignore()
             return

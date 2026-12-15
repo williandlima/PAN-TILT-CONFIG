@@ -103,6 +103,22 @@ class PtuState:
         return round(degrees * 3600.0 / res)
 
 
+@dataclass
+class Exchange:
+    """Um comando e o que voltou, para a folha de engenharia."""
+    ts: float                     # hora do envio (relógio de parede, epoch)
+    command: str
+    response: str | None          # None = não veio resposta
+    latency_ms: float | None
+
+    @property
+    def is_error(self) -> bool:
+        return self.response is None or self.response.lstrip().startswith("!")
+
+
+MAX_EXCHANGES = 5000
+
+
 class ResponseTracker:
     """Casa cada resposta ('*'/'!') com o comando que a pediu, na ordem.
 
@@ -113,13 +129,27 @@ class ResponseTracker:
 
     def __init__(self, stale_s: float = 3.0) -> None:
         self.state = PtuState()
-        self._pending: deque[tuple[float, str]] = deque()
+        self._pending: deque[tuple[float, str, float]] = deque()
         self.stale_s = stale_s
+        self.log: list[Exchange] = []
 
-    def sent(self, text: str) -> None:
+    def sent(self, text: str, wall_ts: float | None = None) -> None:
         now = time.monotonic()
+        wall = time.time() if wall_ts is None else wall_ts
         for cmd in split_commands(text):
-            self._pending.append((now, cmd.upper()))
+            self._pending.append((now, cmd.upper(), wall))
+
+    def _record(self, ex: Exchange) -> None:
+        self.log.append(ex)
+        if len(self.log) > MAX_EXCHANGES:
+            del self.log[: len(self.log) - MAX_EXCHANGES]
+
+    def expire(self, now: float | None = None) -> None:
+        """Comando sem resposta em `stale_s` entra no registro como 'sem resposta'."""
+        now = time.monotonic() if now is None else now
+        while self._pending and now - self._pending[0][0] > self.stale_s:
+            _, cmd, wall = self._pending.popleft()
+            self._record(Exchange(wall, cmd, None, None))
 
     def received(self, line: str) -> str | None:
         """Processa uma linha recebida. Devolve o comando casado (ou None)."""
@@ -127,11 +157,11 @@ class ResponseTracker:
         if not s or s[0] not in "*!":
             return None                       # eco do comando ou texto livre
         now = time.monotonic()
-        while self._pending and now - self._pending[0][0] > self.stale_s:
-            self._pending.popleft()
+        self.expire(now)
         if not self._pending:
             return None
-        _, cmd = self._pending.popleft()
+        t0, cmd, wall = self._pending.popleft()
+        self._record(Exchange(wall, cmd, s, (now - t0) * 1000.0))
         self._apply(cmd, s)
         return cmd
 
