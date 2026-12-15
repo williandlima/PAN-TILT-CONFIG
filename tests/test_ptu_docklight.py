@@ -78,6 +78,8 @@ def test_defaults_start_with_reference_procedure():
     seqs = [s["sequence"] for s in DEFAULT_SEQUENCES]
     # F1–F5 na ordem do procedimento PTC; o dia a dia vem depois
     assert seqs[:5] == ["RTS500", "RPS500", "RTS", "RPS", "DS"]
+    # pedido do usuário: o nome mostra só o que o comando faz, sem "PTC" na frente
+    assert not any(s["name"].startswith("PTC") for s in DEFAULT_SEQUENCES)
     for needed in ("RPS?", "RTS?", "PP TP", "H"):
         assert needed in seqs
 

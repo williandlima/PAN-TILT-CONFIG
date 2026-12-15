@@ -22,11 +22,11 @@ EXT = ".ptcfg"
 # (RTS500, RPS500, conferir RTS, conferir RPS, DS). Depois, o dia a dia.
 # '?' = valor digitado na hora do envio.
 PROCEDURE_SEQUENCES: list[dict[str, str]] = [
-    {"name": "PTC 1 · Vel. reset tilt = 500", "sequence": "RTS500"},
-    {"name": "PTC 2 · Vel. reset pan = 500", "sequence": "RPS500"},
-    {"name": "PTC 3 · Conferir vel. reset tilt", "sequence": "RTS"},
-    {"name": "PTC 4 · Conferir vel. reset pan", "sequence": "RPS"},
-    {"name": "PTC 5 · Gravar no PTU (DS)", "sequence": "DS"},
+    {"name": "Vel. reset tilt = 500", "sequence": "RTS500"},
+    {"name": "Vel. reset pan = 500", "sequence": "RPS500"},
+    {"name": "Conferir vel. reset tilt", "sequence": "RTS"},
+    {"name": "Conferir vel. reset pan", "sequence": "RPS"},
+    {"name": "Gravar no PTU (DS)", "sequence": "DS"},
 ]
 
 DEFAULT_SEQUENCES: list[dict[str, str]] = PROCEDURE_SEQUENCES + [
