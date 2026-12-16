@@ -1,134 +1,172 @@
-"""Telas do PAN-TILT CONFIG para o PTC, com um PTU EMULADO numa pty.
+"""Telas do PAN-TILT CONFIG para o procedimento PTC (versão 0.5.x).
 
-O emulador reproduz o comportamento registrado nas capturas do procedimento
-original (firmware v3.5.0): eco de cada byte, '*' para comando aceito,
-'* Tilt/Pan reset speed is N' na consulta, e a mensagem de partida.
+Roda o programa real contra o PTU EMULADO de tests/fake_ptu.py (respostas do
+procedimento com Docklight, firmware v3.5.0) e grava as figuras do documento.
+A porta aparece como COM10 só nas figuras: o emulador é um socket local.
 
-Uso (Linux ou macOS — a porta serial virtual é uma pty):
-    QT_SCALE_FACTOR=2 python build/procedimento/shots.py <pasta_de_saída>
-Depois: node build/procedimento/make_doc.js <pasta_de_saída> <arquivo.docx>
-(make_doc.js também precisa de f2_gerenciador.png, a Figura 2 do PTC original).
+Uso (na raiz do repositório):
+    echo '{"screens":[{"name":"t","x":0,"y":0,"width":3840,"height":2160,"dpr":2}]}' > tela.json
+    QT_QPA_PLATFORM=offscreen:configfile=tela.json QT_SCALE_FACTOR=2 PYTHONPATH=src:tests python build/procedimento/shots.py <pasta>
+(tela virtual grande com escala 2: figuras nítidas e diálogos com a largura normal)
+f2_gerenciador.png (tela do Windows, tirada do PDF original) é copiada à parte.
 """
-import os, sys, threading, time
+import sys
+import tempfile
+import threading
+import time
 from pathlib import Path
-if sys.platform == "win32":
-    sys.exit("shots.py precisa de Linux ou macOS (usa uma pty como porta serial virtual).")
-import pty, tty
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "src"))
-if len(sys.argv) < 2:
-    sys.exit(__doc__)
-OUT = sys.argv[1]
-Path(OUT).mkdir(parents=True, exist_ok=True)
 
-master, slave = pty.openpty()
-tty.setraw(slave)
-SLAVE = os.ttyname(slave)
-state = {"RTS": 1000, "RPS": 1000}
-def ptu():
-    buf = b""
-    while True:
-        try:
-            data = os.read(master, 256)
-        except OSError:
-            return
-        os.write(master, data)                 # eco, como o PTU (EE)
-        buf += data
-        while b"\n" in buf or b"\r" in buf:
-            i = min(x for x in (buf.find(b"\r"), buf.find(b"\n")) if x >= 0)
-            cmd, buf = buf[:i].strip().upper().decode(), buf[i+1:]
-            if not cmd:
-                continue
-            if cmd in ("RTS", "RPS"):
-                eixo = "Tilt" if cmd == "RTS" else "Pan"
-                resp = f"* {eixo} reset speed is {state[cmd]}"
-            elif cmd[:3] in ("RTS", "RPS") and cmd[3:].isdigit():
-                state[cmd[:3]] = int(cmd[3:]); resp = "*"
-            elif cmd == "DS":
-                resp = "*"
-            else:
-                resp = "! Illegal command"
-            time.sleep(0.015)
-            os.write(master, (resp + "\r\n").encode())
-def power_up():
-    os.write(master, b"\x00\x00?\x00\x01?\x00\x00\x02\x00")
-    time.sleep(0.3)
-    os.write(master, b"\r\n### PAN-TILT CONTROLLER\r\n### v3.5.0, (C)2010-2017 FLIR Systems, Inc., All Rights Reserved\r\nInitializing...")
-    time.sleep(0.6)
-    os.write(master, b"!T!T!P!P*\r\n")
-threading.Thread(target=ptu, daemon=True).start()
-
-from PySide6.QtCore import QSettings, QRect
-QSettings.setDefaultFormat(QSettings.Format.IniFormat)
-QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, OUT + "/st")
+from PySide6.QtCore import QPoint, QRect, QSettings
 from PySide6.QtWidgets import QApplication, QMessageBox
+
+OUT = Path(sys.argv[1])
+OUT.mkdir(parents=True, exist_ok=True)
+QSettings.setDefaultFormat(QSettings.Format.IniFormat)
+QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, tempfile.mkdtemp())
+
+import commbench.ptu.app as A  # noqa: E402
+from commbench.gui import theme  # noqa: E402
+from fake_ptu import FakePtu  # noqa: E402
+
 app = QApplication([])
-from commbench.gui import theme
-from commbench.ptu.app import MainWindow
-from commbench.ptu.docklight import needs_confirmation
 theme.apply(app)
-import commbench.ptu.app as pa; pa.ask = lambda *a, **k: QMessageBox.StandardButton.Yes
-w = MainWindow(); w._save_settings = lambda: None; w.resize(1300, 760); w.show()
-def pump(t):
-    e = time.time() + t
-    while time.time() < e:
-        app.processEvents(); time.sleep(0.01)
-def grab(name, widget=None, rect=None):
-    pump(0.3)
-    pm = (widget or w).grab(rect) if rect else (widget or w).grab()
-    pm.save(f"{OUT}/{name}.png")
-def comm(name):
-    grab(name, w.term.parentWidget())
-def typed(cmd, wait=0.5):
-    w.input.setText(cmd); pump(0.15); w._send_input(); pump(wait)
+QMessageBox.information = staticmethod(lambda *a, **k: None)
+_shot_next_question = []          # nome do arquivo para a próxima pergunta
 
-w.port.setEditText(SLAVE); w.baud.setEditText("9600")
-grab("f3_janela")                                            # projeto novo, parado
-bar = w.centralWidget().layout().itemAt(0).widget()
-grab("f4_barra", bar)
-w.toggle_connection()
-w.start_log(OUT + "/PTU-D300E_SN_20261214_1019.txt")
+
+def _ask(parent, title, text, buttons=A._YES_NO):
+    if _shot_next_question:
+        box = A.question_box(parent, title, text, buttons)
+        box.show()
+        pump(0.3)
+        box.grab().save(str(OUT / _shot_next_question.pop()))
+        box.close()
+    return QMessageBox.StandardButton.Yes
+
+
+A.ask = _ask
+
+
+def pump(s, until=lambda: False):
+    end = time.time() + s
+    while time.time() < end:
+        app.processEvents()
+        if until():
+            return
+        time.sleep(0.01)
+
+
+def crop(widget, w, name):
+    """Recorte de um widget da janela w (na escala da tela)."""
+    img = w.grab()
+    p = widget.mapTo(w, QPoint(0, 0))
+    k = img.devicePixelRatio()
+    r = QRect(p, widget.size()).adjusted(-6, -6, 6, 6)
+    r = QRect(int(r.x() * k), int(r.y() * k), int(r.width() * k), int(r.height() * k)).intersected(img.rect())
+    img.copy(r).save(str(OUT / name))
+
+
+def window(f, mode):
+    w = A.MainWindow()
+    w._save_settings = lambda: None
+    w._port_desc = lambda: "COM10 9600 8N1"
+    w.resize(1400, 860)
+    w.show()
+    w.set_op_mode(mode)
+    w.port.setEditText(f.url)
+    return w
+
+
+def fill(w):
+    w.serie.setText("PTU-0457")
+    w.operador.setText("J. Silva")
+    w.op_id.setText("IF-1234")
+
+
+def fake_port(w):
+    # depois de conectado o texto da porta é só exibição
+    w.port.setEditText("COM10")
+    w.session.transport.describe = lambda: "COM10 · 9600 8N1"
+    w._update_state()
+    pump(0.2)
+
+
+def close(w, f, d=None):
+    w.pending_ds = False
+    if w.session.is_open:
+        w.session.close()
+    w.dirty = False
+    if d:
+        d.close()
+    w.close()
+    f.close()
+
+
+# ---------------------------------------------------- produção, APROVADO
+f = FakePtu()
+w = window(f, A.PROD)
+w.port.setEditText("COM10")
+pump(0.3)
+w.grab().save(str(OUT / "f3_janela.png"))                       # vazia, modo produção
+crop(w.mode_btns[A.ENG].parentWidget(), w, "f4_barra.png")
+fill(w)
+pump(0.2)
+crop(w.serie.parentWidget().parentWidget(), w, "f5_dados.png")
+w.port.setEditText(f.url)
+_shot_next_question.append("f6_confirma.png")
+w.start_production()
+fake_port(w)
+pump(15, lambda: w.seq.state == "operador")
+pump(0.3)
+w.grab().save(str(OUT / "f7_religar.png"))
+threading.Thread(target=f.power_cycle, daemon=True).start()
+pump(15, lambda: not w.running)
+pump(0.5)
+d = w.report_dlg
+d.hide()
+pump(0.2)
+w.grab().save(str(OUT / "f8_aprovado.png"))
+d.resize(900, 1100)
+d.show()
 pump(0.4)
-grab("f5_iniciado")
-typed("rts500"); typed("RPS500"); typed("RTS")
-comm("f6_passos1a3")
-w.clear_comm()
-from commbench.ptu.app import question_box
-box = question_box(w, "Enviar DS?", needs_confirmation("DS")); box.setStyleSheet("QLabel#qt_msgbox_label{min-width:330px}")
-box.show(); pump(0.2); box.adjustSize(); pump(0.3); box.grab().save(f"{OUT}/f7_confirma_ds.png"); box.close()
-typed("RPS"); typed("DS")
-comm("f8_passos4e5")
-w.clear_comm()
-power_up(); pump(1.3)
-typed("RTS"); typed("RPS")
-comm("f9_partida")
-w.toggle_log()
-print("pty:", SLAVE)
-w.session.close()
+d.grab().save(str(OUT / "f9_folha.png"))
+close(w, f, d)
 
-# ---- recorte das telas de comunicação + destaque (vermelho) das respostas
-# Índices = linhas de texto na tela (0 = primeira). Tupla = bloco de linhas.
-from PIL import Image, ImageDraw
-import numpy as np
-MARCAS = {"f6_passos1a3": [2, 5, 8], "f8_passos4e5": [2, 5], "f9_partida": [(1, 3), 6, 9]}
-for nome, marcas in MARCAS.items():
-    im = Image.open(f"{OUT}/{nome}.png").convert("RGB")
-    a = np.asarray(im).astype(int)
-    h = a.shape[0]
-    rows = [y for y in range(90, h - 140) if (a[y, 40:a.shape[1] - 40].max(axis=1) > 150).sum() > 3]
-    grupos, ini, ant = [], rows[0], rows[0]
-    for y in rows[1:]:
-        if y - ant > 3:
-            grupos.append((ini, ant)); ini = y
-        ant = y
-    grupos.append((ini, ant))
-    grupos = [g for g in grupos if g[1] - g[0] > 8]
-    dr = ImageDraw.Draw(im)
-    for m in marcas:
-        i0, i1 = (m, m) if isinstance(m, int) else m
-        y0, y1 = grupos[i0][0] - 6, grupos[i1][1] + 6
-        xs = np.where((a[y0:y1, 30:a.shape[1] - 40].max(axis=2) > 150).any(axis=0))[0]
-        dr.rectangle((24, y0, 30 + xs.max() + 10, y1), outline=(230, 40, 40), width=4)
-    im.crop((0, 0, im.width, max(rows) + 30)).save(f"{OUT}/{nome}_c.png")
-print("telas em", OUT)
+# ---------------------------------------------------- produção, REPROVADO (DS não grava)
+f = FakePtu(ds_saves=False)
+w = window(f, A.PROD)
+fill(w)
+w.start_production()
+fake_port(w)
+pump(15, lambda: w.seq.state == "operador")
+threading.Thread(target=f.power_cycle, daemon=True).start()
+pump(15, lambda: not w.running)
+pump(0.5)
+d = w.report_dlg
+d.resize(900, 1100)
+pump(0.4)
+img = d.grab()                                                    # só o topo: veredito, falhas, etapas
+k = img.devicePixelRatio()
+img.copy(0, 0, img.width(), int(680 * k)).save(str(OUT / "f10_reprovado.png"))
+close(w, f, d)
+
+# ---------------------------------------------------- engenharia
+f = FakePtu()
+w = window(f, A.ENG)
+fill(w)
+w.toggle_connection()
+fake_port(w)
+pump(15, lambda: w.eng_initial is not None)
+pump(0.5)
+w.grab().save(str(OUT / "f11_engenharia.png"))
+close(w, f)
+print("figuras em", OUT)
+
+# 300 dpi na largura do documento (6,6") basta, e telas de programa cabem em 256
+# cores sem perder nitidez: o .docx fica abaixo do limite de 4 MB de download
+from PIL import Image  # noqa: E402
+for png in OUT.glob("f*.png"):
+    im = Image.open(png).convert("RGB")
+    if im.width > 2000:
+        im = im.resize((2000, round(im.height * 2000 / im.width)), Image.LANCZOS)
+    im.quantize(256).save(png, optimize=True)
