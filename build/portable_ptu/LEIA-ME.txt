@@ -1,4 +1,4 @@
-PAN-TILT CONFIG 0.6.2 - versao PORTATIL para Windows 10/11 (64 bits)
+PAN-TILT CONFIG 0.7.0 - versao PORTATIL para Windows 10/11 (64 bits)
 Configuracao e comando do pan-tilt FLIR PTU-D300E por comandos ASCII
 ====================================================================
 

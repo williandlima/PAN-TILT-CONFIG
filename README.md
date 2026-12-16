@@ -81,7 +81,31 @@ reset RPS/RTS):
 python -m commbench.ptu [projeto.ptcfg]
 python build/make_portable.py --ptu        # zip portátil PAN-TILT-CONFIG
 python build/make_logo_ptconfig.py         # regenera a logo
+python build/installer_ptu/make_installer.py   # instalador .exe + partes < 4 MB
 ```
+
+### Instalador do PAN-TILT CONFIG
+
+`build/installer_ptu/make_installer.py` gera, no Linux, `dist/PAN-TILT-CONFIG-Setup-<versão>.exe`
+(NSIS, Modern UI 2, em português) a partir da pasta da versão portátil e do procedimento
+PDF. Precisa de `makensis` (pacote `nsis`) e `x86_64-w64-mingw32-gcc` (pacote
+`gcc-mingw-w64-x86-64`).
+
+- Assistente com boas-vindas, termos de uso, componentes (programa, procedimento PDF,
+  atalho na Área de Trabalho, associação `.ptcfg`), pasta e conclusão (abrir o programa,
+  abrir o procedimento).
+- Instala em `C:\Program Files\PAN-TILT CONFIG` para todos os usuários, com atalhos no
+  menu Iniciar (programa, procedimento, "Verificar instalação", desinstalar) e registro
+  em Configurações › Aplicativos (versão, tamanho, ícone, desinstalação silenciosa `/S`).
+- Uma versão anterior é desinstalada antes; a senha da engenharia e as preferências
+  (HKCU) ficam.
+- O programa abre por `runtime\PAN-TILT CONFIG.exe`, um lançador nativo (ícone, versão)
+  que carrega o Python embutido: na barra de tarefas aparece "PAN-TILT CONFIG", não
+  "pythonw".
+- `dist/instalador-partes/`: o mesmo `.exe` em zips menores que 4 MB, com
+  `JUNTAR-E-INSTALAR.bat`, que junta, confere o SHA-256 e abre o instalador.
+- O instalador não tem assinatura digital: o Windows SmartScreen pede "Mais informações ›
+  Executar assim mesmo".
 
 Testado de ponta a ponta contra o PAN-TILT-SIMULATOR (`tests/test_ptu_vs_simulator.py`,
 roda se o simulador estiver em `../pan-tilt-simulator`).
