@@ -45,12 +45,12 @@ from commbench.ptu.commands import COMANDOS, FONTES, first_token
 from commbench.ptu.project import DEFAULT_SEQUENCES, EXT, Project
 from commbench.ptu.report import engineering_sheet, production_sheet
 from commbench.ptu.runner import (AVISO, EXECUTANDO, FALHA, NAO_EXEC, OK,
-                                  RESPONSE_TIMEOUT_S, TARGET_RESET_SPEED, TEST_ANGLE_DEG,
+                                  RESET_TIMEOUT_S, RESPONSE_TIMEOUT_S, TARGET_RESET_SPEED, TEST_ANGLE_DEG,
                                   Sequencer, production_steps, reading_steps)
 from commbench.transports.serial_t import SerialConfig, SerialTransport, list_serial_ports
 
 APP_NAME = "PAN-TILT CONFIG"
-APP_VERSION = "0.7.0"
+APP_VERSION = "0.7.1"
 BAUDS = ["9600", "19200", "38400", "57600", "115200"]
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
 FILE_FILTER = f"Projeto PAN-TILT CONFIG (*{EXT});;Todos os arquivos (*)"
@@ -402,7 +402,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.resize(1280, 800)
         self.session = Session()
-        self.tracker = ResponseTracker(stale_s=RESPONSE_TIMEOUT_S)
+        self.tracker = ResponseTracker(stale_s=RESPONSE_TIMEOUT_S, reset_stale_s=RESET_TIMEOUT_S)
         self.rx = RxChunker()
         self.settings = QSettings("PanTiltConfig", "PanTiltConfig")
         self.project = Project()

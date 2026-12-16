@@ -110,3 +110,41 @@ def test_reset_in_pieces_with_star_alone_answers_r():
     assert tr.received("*") == "R"
     tr.sent("PP")
     assert tr.received("* Current Pan position is 5") == "PP"
+
+
+def test_reset_waits_longer_than_a_common_command():
+    # bug (modo engenharia, PTU real): o R vencia em 5 s como um comando comum e
+    # a folha mostrava "R: sem resposta", embora o reset terminasse com '!T!T!P!P*'
+    tr = ResponseTracker(stale_s=0.05, reset_stale_s=5.0)
+    tr.sent("R")
+    time.sleep(0.08)
+    tr.expire()
+    assert tr.log == []                                  # o R continua esperando
+    assert tr.received("!T!T!P!P*") == "R"
+    assert not tr.log[-1].is_error
+
+
+def test_reset_still_expires_after_its_own_limit():
+    tr = ResponseTracker(stale_s=0.01, reset_stale_s=0.05)
+    tr.sent("R")
+    time.sleep(0.08)
+    tr.expire()
+    assert [(x.command, x.response) for x in tr.log] == [("R", None)]
+
+
+def test_several_responses_on_one_line():
+    # "PP0 TP0" numa linha: se o PTU responder "* *", o TP0 não pode ficar sem resposta
+    tr = ResponseTracker()
+    tr.sent("PP0 TP0")
+    assert tr.received("* *") == "TP0"
+    assert [(x.command, x.response) for x in tr.log] == [("PP0", "*"), ("TP0", "*")]
+    tr.sent("PP TP")
+    tr.received("* Current Pan position is 10 * Current Tilt position is -20")
+    assert tr.state.pan_counts == 10 and tr.state.tilt_counts == -20
+
+
+def test_error_inside_a_line_of_responses():
+    tr = ResponseTracker()
+    tr.sent("PP0 TP99999")
+    tr.received("* ! Maximum allowable Tilt position is 2533")
+    assert [x.is_error for x in tr.log] == [False, True]

@@ -20,6 +20,9 @@ from dataclasses import dataclass, field
 _NUMBER = re.compile(r"[-+]?\d+(?:\.\d+)?")
 # andamento do reset: "!T", "!T!P", "!T!T!P!P*" (mesma regra de docklight/runner)
 _RESET_LINE = re.compile(r"^\s*(?:![TP])+\*?\s*$")
+# várias respostas na mesma linha ("* *", "* 10 ! Illegal"): cada '*'/'!' depois
+# de um espaço começa uma resposta nova
+_RESPONSE_SPLIT = re.compile(r"\s+(?=[*!])")
 
 
 class LineAssembler:
@@ -115,7 +118,12 @@ class Exchange:
 
     @property
     def is_error(self) -> bool:
-        return self.response is None or self.response.lstrip().startswith("!")
+        if self.response is None:
+            return True
+        r = self.response.strip()
+        if self.command == "R" and _RESET_LINE.match(r) and r.endswith("*"):
+            return False                      # '!T!T!P!P*' = reset concluído, não é erro
+        return r.startswith("!")
 
 
 MAX_EXCHANGES = 5000
@@ -129,10 +137,13 @@ class ResponseTracker:
     para o casamento não ficar torto para sempre.
     """
 
-    def __init__(self, stale_s: float = 3.0) -> None:
+    def __init__(self, stale_s: float = 3.0, reset_stale_s: float = 120.0) -> None:
         self.state = PtuState()
         self._pending: deque[tuple[float, str, float]] = deque()
         self.stale_s = stale_s
+        # o R só responde quando os dois eixos chegam ao fim de curso e voltam
+        # ('!T!T!P!P*', dezenas de segundos): não pode vencer no tempo de um comando comum
+        self.reset_stale_s = reset_stale_s
         self.log: list[Exchange] = []
 
     def sent(self, text: str, wall_ts: float | None = None) -> None:
@@ -146,18 +157,34 @@ class ResponseTracker:
         if len(self.log) > MAX_EXCHANGES:
             del self.log[: len(self.log) - MAX_EXCHANGES]
 
+    def _limit(self, cmd: str) -> float:
+        return self.reset_stale_s if cmd == "R" else self.stale_s
+
     def expire(self, now: float | None = None) -> None:
         """Comando sem resposta em `stale_s` entra no registro como 'sem resposta'."""
         now = time.monotonic() if now is None else now
-        while self._pending and now - self._pending[0][0] > self.stale_s:
+        while self._pending and now - self._pending[0][0] > self._limit(self._pending[0][1]):
             _, cmd, wall = self._pending.popleft()
             self._record(Exchange(wall, cmd, None, None))
 
     def received(self, line: str) -> str | None:
-        """Processa uma linha recebida. Devolve o comando casado (ou None)."""
+        """Processa uma linha recebida. Devolve o (último) comando casado, ou None.
+
+        Uma linha pode trazer várias respostas ("PP0 TP0" -> "* *"): cada uma
+        casa com o seu comando, na ordem.
+        """
         s = line.strip()
         if not s or s[0] not in "*!":
             return None                       # eco do comando ou texto livre
+        if _RESET_LINE.match(s):
+            return self._one(s)
+        last = None
+        for part in _RESPONSE_SPLIT.split(s):
+            cmd = self._one(part)
+            last = cmd or last
+        return last
+
+    def _one(self, s: str) -> str | None:
         now = time.monotonic()
         self.expire(now)
         if _RESET_LINE.match(s):
