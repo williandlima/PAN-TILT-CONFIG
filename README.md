@@ -91,6 +91,10 @@ python build/installer_ptu/make_installer.py   # instalador .exe + partes < 4 MB
 - Procedimento de configuração e teste (PTC rev. 06, ABNT, modo produção):
   [PDF](docs/procedimento/PTC_CONFIGURACAO-TESTE_PTU-D300E_PAN-TILT-CONFIG.pdf) ·
   [Word](docs/procedimento/PTC_CONFIGURACAO-TESTE_PTU-D300E_PAN-TILT-CONFIG.docx).
+- Procedimento de instalação pelo instalador .exe (PI rev. 00, ABNT):
+  [PDF](docs/procedimento/PI_INSTALACAO_PAN-TILT-CONFIG.pdf) ·
+  [Word](docs/procedimento/PI_INSTALACAO_PAN-TILT-CONFIG.docx)
+  (gerado por `build/procedimento/make_doc_instalacao.js <saida.docx> <versão> <sha256> <nº de partes>`).
 
 ### Instalador do PAN-TILT CONFIG
 
