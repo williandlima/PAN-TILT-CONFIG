@@ -84,6 +84,14 @@ python build/make_logo_ptconfig.py         # regenera a logo
 python build/installer_ptu/make_installer.py   # instalador .exe + partes < 4 MB
 ```
 
+### Baixar o PAN-TILT CONFIG
+
+- Instalador Windows 10/11 64 bits: [`releases/0.7.0/PAN-TILT-CONFIG-Setup-0.7.0.exe`](releases/0.7.0/PAN-TILT-CONFIG-Setup-0.7.0.exe)
+  (SHA-256 em `releases/0.7.0/SHA256.txt`).
+- Procedimento de configuração e teste (PTC rev. 05, ABNT, modo produção):
+  [PDF](docs/procedimento/PTC_CONFIGURACAO-TESTE_PTU-D300E_PAN-TILT-CONFIG.pdf) ·
+  [Word](docs/procedimento/PTC_CONFIGURACAO-TESTE_PTU-D300E_PAN-TILT-CONFIG.docx).
+
 ### Instalador do PAN-TILT CONFIG
 
 `build/installer_ptu/make_installer.py` gera, no Linux, `dist/PAN-TILT-CONFIG-Setup-<versão>.exe`
