@@ -13,7 +13,6 @@ RequestExecutionLevel admin
 !define APPKEY    "PanTiltConfig"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPKEY}"
 !define APPEXE    "runtime\PAN-TILT CONFIG.exe"
-!define DOCNAME   "Procedimento de configuracao e teste (PTC).pdf"
 
 Name "${APPNAME} ${VERSION}"
 Caption "Instalação do ${APPNAME} ${VERSION}"
@@ -69,10 +68,6 @@ VIAddVersionKey /LANG=1046 "LegalCopyright"  "${APPNAME}"
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_TEXT "Abrir o ${APPNAME} agora"
 !define MUI_FINISHPAGE_RUN_FUNCTION RunApp
-!define MUI_FINISHPAGE_SHOWREADME
-!define MUI_FINISHPAGE_SHOWREADME_TEXT "Abrir o procedimento de configuração e teste (PDF)"
-!define MUI_FINISHPAGE_SHOWREADME_FUNCTION OpenDoc
-!define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
 !insertmacro MUI_PAGE_FINISH
 
 !insertmacro MUI_UNPAGE_WELCOME
@@ -120,33 +115,15 @@ Section "${APPNAME} (obrigatório)" SecApp
   WriteRegDWORD HKLM "${UNINSTKEY}" "EstimatedSize" "$0"
 SectionEnd
 
-Section "Procedimento de configuração e teste (PDF)" SecDoc
-  SetShellVarContext all
-  SetOutPath "$INSTDIR\docs"
-  File "/oname=${DOCNAME}" "${ASSETDIR}\procedimento.pdf"
-  CreateShortcut "$SMPROGRAMS\${APPNAME}\Procedimento de configuração e teste.lnk" "$INSTDIR\docs\${DOCNAME}"
-SectionEnd
-
 Section "Atalho na Área de Trabalho" SecDesk
   SetShellVarContext all
   SetOutPath "$INSTDIR"
   CreateShortcut "$DESKTOP\${APPNAME}.lnk" "$INSTDIR\${APPEXE}" "" "$INSTDIR\pantiltconfig.ico" 0 SW_SHOWNORMAL "" "Configuração e teste do FLIR PTU-D300E"
 SectionEnd
 
-Section /o "Abrir projetos .ptcfg com o ${APPNAME} (engenharia)" SecAssoc
-  WriteRegStr HKLM "Software\Classes\.ptcfg" "" "${APPKEY}.Projeto"
-  WriteRegStr HKLM "Software\Classes\${APPKEY}.Projeto" "" "Projeto do ${APPNAME}"
-  WriteRegStr HKLM "Software\Classes\${APPKEY}.Projeto\DefaultIcon" "" "$INSTDIR\pantiltconfig.ico"
-  WriteRegStr HKLM "Software\Classes\${APPKEY}.Projeto\shell\open\command" "" '"$INSTDIR\${APPEXE}" "%1"'
-  WriteRegDWORD HKLM "${UNINSTKEY}" "Associacao" 1
-  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
-SectionEnd
-
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SecApp}   "O programa e tudo o que ele precisa para rodar (não depende de Python instalado)."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecDoc}   "O procedimento PTC em PDF, com atalho no menu Iniciar."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecDesk}  "Cria o atalho do ${APPNAME} na Área de Trabalho de todos os usuários."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecAssoc} "Duplo clique num arquivo .ptcfg abre o projeto. Projetos só abrem no modo engenharia."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 ; ---- funções ----
@@ -179,12 +156,6 @@ Function RunApp
   Exec '"$WINDIR\explorer.exe" "$INSTDIR\${APPEXE}"'
 FunctionEnd
 
-Function OpenDoc
-  ${If} ${FileExists} "$INSTDIR\docs\${DOCNAME}"
-    ExecShell "open" "$INSTDIR\docs\${DOCNAME}"
-  ${EndIf}
-FunctionEnd
-
 Function un.onInit
   SetRegView 64
 FunctionEnd
@@ -193,6 +164,7 @@ Section "Uninstall"
   SetShellVarContext all
   Delete "$DESKTOP\${APPNAME}.lnk"
   RMDir /r "$SMPROGRAMS\${APPNAME}"
+  ; versões até a 0.7.1 podiam instalar o PDF e a associação .ptcfg: limpa se houver
   ReadRegDWORD $0 HKLM "${UNINSTKEY}" "Associacao"
   ${If} $0 == 1
     DeleteRegKey HKLM "Software\Classes\.ptcfg"

@@ -86,28 +86,27 @@ python build/installer_ptu/make_installer.py   # instalador .exe + partes < 4 MB
 
 ### Baixar o PAN-TILT CONFIG
 
-- Instalador Windows 10/11 64 bits: [`releases/0.7.1/PAN-TILT-CONFIG-Setup-0.7.1.exe`](releases/0.7.1/PAN-TILT-CONFIG-Setup-0.7.1.exe)
-  (SHA-256 em `releases/0.7.1/SHA256.txt`).
-- Procedimento de configuração e teste (PTC rev. 06, ABNT, modo produção):
+- Instalador Windows 10/11 64 bits: [`releases/0.7.2/PAN-TILT-CONFIG-Setup-0.7.2.exe`](releases/0.7.2/PAN-TILT-CONFIG-Setup-0.7.2.exe)
+  (SHA-256 em `releases/0.7.2/SHA256.txt`).
+- Procedimento de configuração e teste (PTC rev. 07, ABNT, modo produção):
   [PDF](docs/procedimento/PTC_CONFIGURACAO-TESTE_PTU-D300E_PAN-TILT-CONFIG.pdf) ·
   [Word](docs/procedimento/PTC_CONFIGURACAO-TESTE_PTU-D300E_PAN-TILT-CONFIG.docx).
-- Procedimento de instalação pelo instalador .exe (PI rev. 00, ABNT):
+- Procedimento de instalação pelo instalador .exe (PI rev. 00, ABNT, com as telas do assistente):
   [PDF](docs/procedimento/PI_INSTALACAO_PAN-TILT-CONFIG.pdf) ·
   [Word](docs/procedimento/PI_INSTALACAO_PAN-TILT-CONFIG.docx)
-  (gerado por `build/procedimento/make_doc_instalacao.js <saida.docx> <versão> <sha256> <nº de partes>`).
+  (gerado por `build/procedimento/make_doc_instalacao.js <saida.docx> <versão> <sha256> <nº de partes>`;
+  telas em `build/procedimento/telas_instalador/`).
 
 ### Instalador do PAN-TILT CONFIG
 
 `build/installer_ptu/make_installer.py` gera, no Linux, `dist/PAN-TILT-CONFIG-Setup-<versão>.exe`
-(NSIS, Modern UI 2, em português) a partir da pasta da versão portátil e do procedimento
-PDF. Precisa de `makensis` (pacote `nsis`) e `x86_64-w64-mingw32-gcc` (pacote
+(NSIS, Modern UI 2, em português) a partir da pasta da versão portátil. Precisa de `makensis` (pacote `nsis`) e `x86_64-w64-mingw32-gcc` (pacote
 `gcc-mingw-w64-x86-64`).
 
-- Assistente com boas-vindas, termos de uso, componentes (programa, procedimento PDF,
-  atalho na Área de Trabalho, associação `.ptcfg`), pasta e conclusão (abrir o programa,
-  abrir o procedimento).
+- Assistente com boas-vindas, termos de uso, componentes (programa e atalho na Área de
+  Trabalho), pasta e conclusão (abrir o programa).
 - Instala em `C:\Program Files\PAN-TILT CONFIG` para todos os usuários, com atalhos no
-  menu Iniciar (programa, procedimento, "Verificar instalação", desinstalar) e registro
+  menu Iniciar (programa, "Verificar instalação", desinstalar) e registro
   em Configurações › Aplicativos (versão, tamanho, ícone, desinstalação silenciosa `/S`).
 - Uma versão anterior é desinstalada antes; a senha da engenharia e as preferências
   (HKCU) ficam.

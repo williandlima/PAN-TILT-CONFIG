@@ -3,16 +3,19 @@
 // Tudo o que o texto afirma sobre o assistente vem de build/installer_ptu/PAN-TILT-CONFIG.nsi
 // e de build/installer_ptu/make_installer.py (JUNTAR-E-INSTALAR.bat, Verificar instalacao.bat).
 //
-// Uso: node build/procedimento/make_doc_instalacao.js <saida.docx> [versao] [sha256] [nº de partes]
+// Uso: node build/procedimento/make_doc_instalacao.js <saida.docx> [versao] [sha256] [nº de partes] [pasta das telas]
+// As telas (build/procedimento/telas_instalador/) são capturas do instalador real rodando no Wine.
 const fs = require('fs');
+const path = require('path');
 const D = require('docx');
 const { Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell, WidthType, AlignmentType,
-  Header, Footer, PageNumber, BorderStyle, ShadingType, LevelFormat, VerticalAlign, HeadingLevel } = D;
+  ImageRun, Header, Footer, PageNumber, BorderStyle, ShadingType, LevelFormat, VerticalAlign, HeadingLevel } = D;
 
 const OUT = process.argv[2];
-const VERSAO = process.argv[3] || '0.7.1';
+const VERSAO = process.argv[3] || '0.7.2';
 const SHA = process.argv[4] || '';
 const PARTES = process.argv[5] || 'M';
+const TELAS = process.argv[6] || path.join(__dirname, 'telas_instalador');
 const ANO = String(new Date().getFullYear());
 const EXE = 'PAN-TILT-CONFIG-Setup-' + VERSAO + '.exe';
 const PASTA = 'C:\\Program Files\\PAN-TILT CONFIG';
@@ -48,6 +51,8 @@ const spacer = () => new Paragraph({ children: [], spacing: { after: 0, line: L1
 const LI = s => new Paragraph({ children: runs(s), alignment: AlignmentType.JUSTIFIED, spacing: { after: 0, line: L15 } });
 
 const STEPNO = {}; let nStep = 0;
+const FIGS = ['boasvindas', 'licenca', 'componentes', 'pasta', 'instalando', 'concluida', 'u_boasvindas', 'u_confirmar', 'u_desinstalando', 'u_concluida'];
+const fig = k => { const i = FIGS.indexOf(k); if (i < 0) throw new Error('figura ' + k); return 'Figura ' + (i + 1); };
 const QUADROS = ['siglas', 'requisitos', 'assistente', 'componentes', 'resultado', 'problemas'];
 const quadro = k => { const i = QUADROS.indexOf(k); if (i < 0) throw new Error('quadro ' + k); return 'Quadro ' + (i + 1); };
 const passo = k => { if (!(k in STEPNO)) throw new Error('passo ' + k + ' ainda não definido'); return 'passo ' + STEPNO[k]; };
@@ -60,6 +65,15 @@ const FONTE = s => new Paragraph({ children: [t('Fonte: ', { size: PT_SM, bold: 
 const FONTE_AUTOR = 'elaborado pelo autor (' + ANO + ').';
 const FONTE_NSIS = 'elaborado pelo autor a partir do script do instalador ' + VERSAO + ' (' + ANO + ').';
 
+const FONTE_TELA = 'captura de tela do instalador ' + VERSAO + ' (' + ANO + ').';
+function pngSize(file) { const b = fs.readFileSync(file); return { w: b.readUInt32BE(16), h: b.readUInt32BE(20) }; }
+function FIG(key, titulo, file, widthIn = 4.6) {
+  const f = path.join(TELAS, file); const { w, h } = pngSize(f); const px = Math.round(widthIn * 96);
+  return [IDENT(fig(key) + ' – ' + titulo),
+    new Paragraph({ alignment: AlignmentType.CENTER, keepNext: true, spacing: { after: 0 },
+      children: [new ImageRun({ type: 'png', data: fs.readFileSync(f), transformation: { width: px, height: Math.round(px * h / w) } })] }),
+    FONTE(FONTE_TELA)];
+}
 function cell(content, width, o = {}) {
   const size = o.size || PT_SM;
   const paras = (Array.isArray(content) ? content : [content]).map(c => typeof c === 'string'
@@ -128,10 +142,10 @@ const body = [
     '**Arquivo sem assinatura digital:** o Windows pode mostrar "O Windows protegeu o computador". Executar somente o instalador obtido da fonte oficial e conferido pelo SHA-256 (' + 'seção ' + secao.obter + ').',
   ], 'FDE9D9'),
   spacer(),
-  box('NOTA SOBRE AS TELAS', 'Este documento descreve as telas do assistente pelo que o script do instalador define (títulos, textos e opções). As capturas de tela devem ser incluídas a partir da primeira instalação em um notebook real.', 'FFF2CC'),
+  box('NOTA SOBRE AS TELAS', 'As figuras são capturas do instalador ' + VERSAO + ' real. Foram tiradas fora do Windows (Wine), por isso a moldura das janelas e a fonte podem parecer um pouco diferentes no Windows 10/11; os textos, opções e botões são os mesmos. Os avisos do próprio Windows (SmartScreen e UAC) não aparecem nas figuras.', 'FFF2CC'),
 
   H1('2 DOCUMENTOS DE REFERÊNCIA'),
-  LI('a) PTC – Procedimento de configuração e teste do pan-tilt FLIR PTU-D300E com o PAN-TILT CONFIG, revisão 06;'),
+  LI('a) PTC – Procedimento de configuração e teste do pan-tilt FLIR PTU-D300E com o PAN-TILT CONFIG, revisão 07;'),
   LI('b) ABNT NBR 14724 e ABNT NBR 6024, usadas na apresentação deste documento.'),
 
   H1('3 SIGLAS E TERMOS'),
@@ -149,12 +163,12 @@ const body = [
     ['Sistema operacional', 'Windows 10 ou Windows 11, **64 bits**. Em 32 bits ou Windows mais antigo o instalador para com aviso.'],
     ['Usuário', 'Conta com permissão de administrador, ou um administrador presente para confirmar o UAC.'],
     ['Espaço em disco', 'Cerca de 100 MB livres na unidade C: (programa instalado com cerca de 80 MB).'],
-    ['Arquivo', '`' + EXE + '` (cerca de 22 MB) **ou** as ' + PARTES + ' partes `' + 'PAN-TILT-CONFIG-Setup-' + VERSAO + '.parteNdeM.zip` (cada uma menor que 4 MB).'],
+    ['Arquivo', '`' + EXE + '` (cerca de 20 MB) **ou** as ' + PARTES + ' partes `' + 'PAN-TILT-CONFIG-Setup-' + VERSAO + '.parteNdeM.zip` (cada uma menor que 4 MB).'],
     ['Conferência', 'SHA-256 do instalador ' + VERSAO + ':' + (SHA ? ' `' + SHA + '`' : ' conforme o arquivo SHA256.txt da versão.')],
   ]),
 
   H1('5 OBTER E CONFERIR O INSTALADOR'),
-  P('Usar a opção A quando for possível copiar o arquivo de 22 MB inteiro; caso contrário, usar a opção B (partes menores que 4 MB).'),
+  P('Usar a opção A quando for possível copiar o arquivo de 20 MB inteiro; caso contrário, usar a opção B (partes menores que 4 MB).'),
   H2('5.1 Opção A – arquivo .exe'),
   STEP('**Copiar** `' + EXE + '` e o `SHA256.txt` da versão para uma pasta do notebook (por exemplo, Downloads).', 'copiar'),
   STEP('**Abrir** o Prompt de Comando nessa pasta (na barra de endereço do Explorador de Arquivos, **digitar** `cmd` e **teclar** Enter).'),
@@ -176,10 +190,10 @@ const body = [
     ['Versão anterior (só se houver)', '"O PAN-TILT CONFIG x.y.z está instalado e será substituído pela versão ' + VERSAO + '"', 'Fechar o programa e clicar em **OK**'],
     ['Boas-vindas', '"Bem-vindo à instalação do PAN-TILT CONFIG ' + VERSAO + '"', '**Próximo**'],
     ['Acordo de Licença', 'Termos de uso: uso, segurança, configuração do equipamento, garantia e componentes de terceiros', 'Marcar o aceite e clicar em **Próximo**'],
-    ['Escolher Componentes', 'Quatro componentes (' + quadro('componentes') + ')', 'Manter o padrão e clicar em **Próximo**'],
+    ['Escolher Componentes', 'Dois componentes (' + quadro('componentes') + ')', 'Manter o padrão e clicar em **Próximo**'],
     ['Escolha o Local da Instalação', 'Pasta `' + PASTA + '`', '**Instalar**'],
-    ['Instalando', 'Barra de progresso e lista de arquivos, com "Preparando o programa para abrir mais rápido..." e, no fim, "Completado"', 'Aguardar e clicar em **Próximo**'],
-    ['Instalação concluída', '"O PAN-TILT CONFIG ' + VERSAO + ' foi instalado." e duas opções de abrir', '**Concluir**'],
+    ['Instalando', 'Barra de progresso e lista de arquivos; no fim, "Preparando o programa para abrir mais rápido..."', 'Aguardar (a tela seguinte abre sozinha)'],
+    ['Instalação concluída', '"O PAN-TILT CONFIG ' + VERSAO + ' foi instalado." e a opção "Abrir o PAN-TILT CONFIG agora"', 'Desmarcar a opção e clicar em **Concluir**'],
   ], { fonte: FONTE_NSIS }),
   STEP('**Clicar** duas vezes em `' + EXE + '`.', 'executar'),
   STEP('Se aparecer "O Windows protegeu o computador", **clicar** em **Mais informações** e depois em **Executar assim mesmo**.'),
@@ -188,26 +202,30 @@ const body = [
   NOTA('se aparecer "O PAN-TILT CONFIG precisa do Windows 64 bits" ou "… do Windows 10 ou mais novo", o notebook não atende ao ' + quadro('requisitos') + ': parar aqui.'),
   STEP('Se aparecer "O PAN-TILT CONFIG x.y.z está instalado e será substituído pela versão ' + VERSAO + '", **fechar** o PAN-TILT CONFIG, se estiver aberto, e **clicar** em **OK**.'),
   NOTA('a versão anterior é removida em silêncio antes da nova. A senha da engenharia e as preferências do operador são mantidas. Clicar em Cancelar encerra sem mudar nada.'),
-  STEP('Na tela de boas-vindas, **clicar** em **Próximo**.'),
-  STEP('**Ler** os termos de uso, **marcar** "Eu aceito os termos do Acordo de Licença" e **clicar** em **Próximo**.'),
-  STEP('Em **Escolher Componentes**, **manter** as opções conforme o ' + quadro('componentes') + ' e **clicar** em **Próximo**.', 'componentes'),
+  STEP('Na tela de boas-vindas (' + fig('boasvindas') + '), **clicar** em **Próximo**.'),
+  ...FIG('boasvindas', 'Tela de boas-vindas do instalador', 'i1_boasvindas.png'),
+  STEP('**Ler** os termos de uso, **marcar** "Eu aceito os termos do Acordo de Licença" e **clicar** em **Próximo** (' + fig('licenca') + ').'),
+  ...FIG('licenca', 'Acordo de Licença com o aceite marcado', 'i2_licenca.png'),
+  STEP('Em **Escolher Componentes** (' + fig('componentes') + '), **manter** as duas opções marcadas, conforme o ' + quadro('componentes') + ', e **clicar** em **Próximo**.', 'componentes'),
+  ...FIG('componentes', 'Escolher Componentes: programa e atalho na Área de Trabalho', 'i3_componentes.png'),
   ...QUADRO('componentes', 'Componentes do instalador', [3600, 1500, W - 5100], ['COMPONENTE', 'PADRÃO', 'O QUE FAZ'], [
     ['PAN-TILT CONFIG (obrigatório)', 'marcado, fixo', 'Instala o programa e o Python embutido; cria no menu Iniciar a pasta PAN-TILT CONFIG com o programa, "Verificar instalação" e "Desinstalar PAN-TILT CONFIG".'],
-    ['Procedimento de configuração e teste (PDF)', 'marcado', 'Copia o PTC em PDF e cria o atalho "Procedimento de configuração e teste" no menu Iniciar.'],
     ['Atalho na Área de Trabalho', 'marcado', 'Cria o atalho PAN-TILT CONFIG na Área de Trabalho de todos os usuários.'],
-    ['Abrir projetos .ptcfg com o PAN-TILT CONFIG (engenharia)', 'desmarcado', 'Duplo clique em arquivo .ptcfg abre o projeto. Só para notebooks da engenharia; na produção, deixar desmarcado.'],
   ], { center: [1], fonte: FONTE_NSIS }),
-  STEP('Em **Escolha o Local da Instalação**, **manter** a pasta `' + PASTA + '` e **clicar** em **Instalar**.'),
-  STEP('**Aguardar** o fim da cópia dos arquivos e **clicar** em **Próximo**.'),
-  VER('a barra de progresso chega ao fim, a lista termina em "Completado" e o botão **Próximo** fica disponível. A etapa "Preparando o programa para abrir mais rápido..." pode levar cerca de um minuto.'),
-  STEP('Na tela **Instalação concluída**, **desmarcar** "Abrir o PAN-TILT CONFIG agora", **deixar** desmarcado "Abrir o procedimento de configuração e teste (PDF)" e **clicar** em **Concluir**.', 'concluir'),
+  STEP('Em **Escolha o Local da Instalação** (' + fig('pasta') + '), **manter** a pasta `' + PASTA + '` e **clicar** em **Instalar**.'),
+  ...FIG('pasta', 'Escolha o Local da Instalação', 'i4_pasta.png'),
+  STEP('**Aguardar** o fim da cópia dos arquivos (' + fig('instalando') + ').'),
+  ...FIG('instalando', 'Instalação em andamento', 'i5_instalando.png'),
+  VER('a barra de progresso chega ao fim e a tela **Instalação concluída** abre sozinha. A última etapa, "Preparando o programa para abrir mais rápido...", pode levar cerca de um minuto.'),
+  STEP('Na tela **Instalação concluída**, **desmarcar** "Abrir o PAN-TILT CONFIG agora" e **clicar** em **Concluir** (' + fig('concluida') + ').', 'concluir'),
+  ...FIG('concluida', 'Instalação concluída, com "Abrir o PAN-TILT CONFIG agora" desmarcado', 'i6_concluida.png'),
 
   H1('7 VERIFICAR A INSTALAÇÃO'),
   STEP('No menu Iniciar, **abrir** a pasta **PAN-TILT CONFIG** e **conferir** os atalhos do ' + quadro('resultado') + '.', 'verificar'),
   ...QUADRO('resultado', 'O que a instalação deixa no notebook', [3300, W - 3300], ['LOCAL', 'CONTEÚDO'], [
-    ['Menu Iniciar › PAN-TILT CONFIG', 'PAN-TILT CONFIG; Verificar instalação; Desinstalar PAN-TILT CONFIG; Procedimento de configuração e teste (se escolhido).'],
+    ['Menu Iniciar › PAN-TILT CONFIG', 'PAN-TILT CONFIG; Verificar instalação; Desinstalar PAN-TILT CONFIG.'],
     ['Área de Trabalho', 'Atalho PAN-TILT CONFIG (se escolhido).'],
-    ['`' + PASTA + '`', 'Pasta `runtime` (programa e Python embutido), pasta `docs` (PTC em PDF), `Verificar instalacao.bat` e `Desinstalar.exe`.'],
+    ['`' + PASTA + '`', 'Pasta `runtime` (programa e Python embutido), `Verificar instalacao.bat` e `Desinstalar.exe`.'],
     ['Configurações › Aplicativos', 'PAN-TILT CONFIG, versão ' + VERSAO + ', com a opção Desinstalar.'],
   ], { fonte: FONTE_NSIS }),
   STEP('**Clicar** em **Verificar instalação**.'),
@@ -232,8 +250,16 @@ const body = [
   H1('9 DESINSTALAR'),
   STEP('**Fechar** o PAN-TILT CONFIG.', 'remover'),
   STEP('**Abrir** **Configurações › Aplicativos**, **localizar** PAN-TILT CONFIG e **clicar** em **Desinstalar** (ou usar menu Iniciar › PAN-TILT CONFIG › **Desinstalar PAN-TILT CONFIG**).'),
-  STEP('No UAC, **clicar** em **Sim**, e no assistente de remoção **clicar** em **Próximo**, **Desinstalar**, **Próximo** (quando aparecer "Completado") e **Concluir**.'),
-  VER('somem a pasta do menu Iniciar, o atalho da Área de Trabalho, a pasta `' + PASTA + '` e o item em Configurações › Aplicativos. A associação .ptcfg, se instalada, também é removida.'),
+  STEP('No UAC, **clicar** em **Sim**.'),
+  STEP('Na tela de boas-vindas do desinstalador, **clicar** em **Próximo** (' + fig('u_boasvindas') + ').'),
+  ...FIG('u_boasvindas', 'Boas-vindas do desinstalador', 'u1_boasvindas.png'),
+  STEP('**Conferir** a pasta e **clicar** em **Desinstalar** (' + fig('u_confirmar') + ').'),
+  ...FIG('u_confirmar', 'Confirmação da pasta a desinstalar', 'u2_confirmar.png'),
+  STEP('**Aguardar** a remoção dos arquivos (' + fig('u_desinstalando') + ').'),
+  ...FIG('u_desinstalando', 'Desinstalação em andamento', 'u3_desinstalando.png'),
+  STEP('Na tela final, **clicar** em **Concluir** (' + fig('u_concluida') + ').'),
+  ...FIG('u_concluida', 'Desinstalação concluída', 'u4_concluida.png'),
+  VER('somem a pasta do menu Iniciar, o atalho da Área de Trabalho, a pasta `' + PASTA + '` e o item em Configurações › Aplicativos.'),
   NOTA('a remoção não apaga a senha da engenharia, as preferências nem os projetos, logs e folhas do usuário em Documentos: são dados do usuário, não do programa.'),
 
   H1('10 INSTALAÇÃO SILENCIOSA (EQUIPE DE TI)'),
@@ -251,7 +277,7 @@ const body = [
     ['"O Windows protegeu o computador" sem o botão Executar assim mesmo', 'Clicar primeiro em **Mais informações**. Se a política da empresa bloquear, pedir à TI a liberação do instalador conferido.'],
     ['UAC pede senha que o operador não tem', 'Chamar um administrador do notebook (ou a TI) para confirmar.'],
     ['"O PAN-TILT CONFIG precisa do Windows 64 bits" ou "… do Windows 10 ou mais novo"', 'O notebook não atende ao ' + quadro('requisitos') + '. Usar outro notebook.'],
-    ['Erro ao gravar arquivos durante a instalação', 'Fechar o PAN-TILT CONFIG (e o PDF do procedimento, se aberto) e clicar em **Repetir**. Persistindo, reiniciar o notebook e instalar de novo.'],
+    ['Erro ao gravar arquivos durante a instalação', 'Fechar o PAN-TILT CONFIG e clicar em **Repetir**. Persistindo, reiniciar o notebook e instalar de novo.'],
     ['"Verificar instalação" mostra FALHOU', 'Desinstalar (seção ' + secao.remover + '), instalar de novo e repetir a verificação. Persistindo, informar a engenharia com a mensagem mostrada.'],
     ['O programa não abre pelo atalho', 'Executar "Verificar instalação". Se der OK, abrir de novo pelo menu Iniciar; se não, reinstalar.'],
   ]),

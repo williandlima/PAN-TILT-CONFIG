@@ -39,3 +39,14 @@ def test_license_rtf_escapes_accents():
 
 def test_parts_fit_the_4mb_limit():
     assert mi.PART_BYTES + 4096 < 4_000_000      # pedaço + cabeçalho do zip + .bat
+
+
+def test_installer_has_only_program_and_desktop_shortcut():
+    # 0.7.2: o PDF do procedimento e a associação .ptcfg saíram do instalador
+    nsi = (HERE / "PAN-TILT-CONFIG.nsi").read_text(encoding="utf-8")
+    sections = [l for l in nsi.splitlines() if l.startswith("Section ")]
+    assert sections == ['Section "${APPNAME} (obrigatório)" SecApp',
+                        'Section "Atalho na Área de Trabalho" SecDesk',
+                        'Section "Uninstall"']
+    assert "procedimento.pdf" not in nsi and "SHOWREADME" not in nsi
+    assert "WriteRegStr HKLM \"Software\\Classes" not in nsi

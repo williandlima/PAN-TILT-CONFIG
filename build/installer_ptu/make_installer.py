@@ -3,7 +3,6 @@
 Pré-requisitos (Linux): makensis (pacote nsis) e x86_64-w64-mingw32-gcc
 (pacote gcc-mingw-w64-x86-64). Antes, gere a pasta do programa com
     python build/make_portable.py --ptu
-e o procedimento PDF em docs/procedimento/.
 
 Uso:  python build/installer_ptu/make_installer.py
 Saída: dist/PAN-TILT-CONFIG-Setup-<versão>.exe
@@ -22,7 +21,6 @@ ROOT = HERE.parents[1]
 SRC = ROOT / "build/work/PAN-TILT-CONFIG"
 WORK = ROOT / "build/work/instalador"
 DIST = ROOT / "dist"
-PDF = ROOT / "docs/procedimento/PTC_CONFIGURACAO-TESTE_PTU-D300E_PAN-TILT-CONFIG.pdf"
 PART_BYTES = 3_800_000            # cada parte fica abaixo de 4 MB (limite do proxy)
 
 LICENSE = [
@@ -121,8 +119,6 @@ def main() -> None:
     inside = SRC / "runtime/Lib/site-packages/commbench/ptu/app.py"
     if not inside.exists() or f'APP_VERSION = "{version}"' not in inside.read_text(encoding="utf-8"):
         sys.exit(f"{SRC} não é a versão {version}: rode antes  python build/make_portable.py --ptu")
-    if not PDF.exists():
-        sys.exit(f"falta o procedimento {PDF}")
     nums = [int(x) for x in re.findall(r"\d+", version)][:4]
     version4 = ".".join(str(x) for x in nums + [0] * (4 - len(nums)))
 
@@ -131,7 +127,6 @@ def main() -> None:
     WORK.mkdir(parents=True)
     run(sys.executable, HERE / "make_bitmaps.py", version, WORK)
     shutil.copy(ROOT / "src/commbench/assets/pantiltconfig.ico", WORK / "pantiltconfig.ico")
-    shutil.copy(PDF, WORK / "procedimento.pdf")
     (WORK / "licenca.rtf").write_text(rtf(LICENSE), encoding="ascii")
     (WORK / "verificar.bat").write_bytes(VERIFY_BAT.replace("\n", "\r\n").encode("ascii"))
 

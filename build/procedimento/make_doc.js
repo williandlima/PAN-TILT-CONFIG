@@ -6,7 +6,7 @@ const { Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell, WidthT
 
 const S = process.argv[2];             // pasta das telas
 const OUT = process.argv[3];
-const VERSAO = process.argv[4] || '0.7.1';
+const VERSAO = process.argv[4] || '0.7.2';
 const ANO = String(new Date().getFullYear());
 
 // ---------------------------------------------------------------- formatação ABNT
@@ -114,7 +114,7 @@ const TITLE = 'TÍTULO: PROCEDIMENTO DE CONFIGURAÇÃO E TESTE DO PAN-TILT FLIR 
 const hw = [Math.round(W * 0.46), 0, 0, 0]; hw[1] = hw[2] = Math.floor((W - hw[0]) / 3); hw[3] = W - hw[0] - hw[1] * 2;
 const header = new Header({ children: [new Table({ width: { size: W, type: WidthType.DXA }, columnWidths: hw, rows: [
   new TableRow({ children: [cell('', hw[0], { rowSpan: 3 }), cell(TITLE, hw[1] * 2 + hw[3], { span: 3, bold: true, size: 16 })] }),
-  new TableRow({ children: [cell('TIPO: PTC', hw[1], { size: 16 }), cell('REVISÃO: 06', hw[2], { size: 16 }), cell('FOLHA:', hw[3], { size: 16 })] }),
+  new TableRow({ children: [cell('TIPO: PTC', hw[1], { size: 16 }), cell('REVISÃO: 07', hw[2], { size: 16 }), cell('FOLHA:', hw[3], { size: 16 })] }),
   new TableRow({ children: [cell('CÓDIGO:', hw[1] + hw[2], { span: 2, size: 16 }), cell('PN:', hw[3], { size: 16 })] }),
 ] }), new Paragraph({ children: [], spacing: { after: 120 } })] });
 const fw = [Math.round(W * 0.24), Math.round(W * 0.24), Math.round(W * 0.32), 0]; fw[3] = W - fw[0] - fw[1] - fw[2];
@@ -209,13 +209,13 @@ const body = [
   NOTA('o aviso aparece porque o instalador não tem assinatura digital.'),
   STEP('No Controle de Conta de Usuário, **clicar** em **Sim**.'),
   STEP('No assistente de instalação, **clicar** em **Próximo**, **marcar** "Eu aceito os termos do Acordo de Licença" e **clicar** em **Próximo**.'),
-  STEP('Em **Escolher Componentes**, **manter** marcados o programa, o procedimento (PDF) e o atalho na Área de Trabalho e **clicar** em **Próximo**.'),
+  STEP('Em **Escolher Componentes**, **manter** marcados o programa e o atalho na Área de Trabalho e **clicar** em **Próximo**.'),
   STEP('**Manter** a pasta proposta (`C:\\Program Files\\PAN-TILT CONFIG`) e **clicar** em **Instalar**.'),
-  VER('a barra de progresso chega ao fim e aparece "Instalação concluída".'),
+  VER('a barra de progresso chega ao fim e a tela "Instalação concluída" abre sozinha.'),
   STEP('**Desmarcar** "Abrir o PAN-TILT CONFIG agora" e **clicar** em **Concluir**.'),
   STEP('No menu Iniciar, **abrir** **PAN-TILT CONFIG › Verificar instalação**.'),
   VER('a janela do programa abre e fecha sozinha e a janela de texto mostra "INSTALACAO OK".'),
-  NOTA('para atualizar para uma versão nova, executar o instalador novo: ele substitui a versão anterior e mantém a senha da engenharia e os dados do operador. Para remover, usar **Configurações › Aplicativos › PAN-TILT CONFIG › Desinstalar**.'),
+  NOTA('o passo a passo completo, com as telas do assistente, está no Procedimento de Instalação (PI). Para atualizar para uma versão nova, executar o instalador novo: ele substitui a versão anterior e mantém a senha da engenharia e os dados do operador. Para remover, usar **Configurações › Aplicativos › PAN-TILT CONFIG › Desinstalar**.'),
 
   H1('6 PREPARAÇÃO'),
   STEP('**Desligar** a saída da fonte (OUTPUT OFF).', 'prep'),
