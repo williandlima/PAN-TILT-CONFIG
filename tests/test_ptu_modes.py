@@ -93,6 +93,10 @@ def test_production_runs_procedure_in_order_and_passes(make_win):
     # barra de status: posição da última leitura (-20°); o fim do reset não desalinha
     st = w.tracker.state
     assert (st.pan_counts, st.tilt_counts) == (-1689, -1689)
+    # o reset chega aos pedaços ('!T' ... '!P' ... '*'): na tela é uma linha só
+    rx = [bytes(d) for _, k, d in w.lines if k == "RX"]
+    assert b"!T!T!P!P*\r\n" in rx
+    assert not any(d in (b"!T", b"!P") for d in rx)
 
 
 @pytest.mark.parametrize("kw, expect", [

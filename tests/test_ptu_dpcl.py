@@ -100,3 +100,13 @@ def test_stray_reset_end_without_r_is_ignored():
     tr.sent("PP")
     assert tr.received("!T!T!P!P*") is None             # reset de ligar o PTU, sem R pendente
     assert tr.received("* 12") == "PP"
+
+
+def test_reset_in_pieces_with_star_alone_answers_r():
+    tr = ResponseTracker()
+    tr.sent("R")
+    for piece in ("!T", "!T", "!P", "!P"):
+        assert tr.received(piece) is None
+    assert tr.received("*") == "R"
+    tr.sent("PP")
+    assert tr.received("* Current Pan position is 5") == "PP"

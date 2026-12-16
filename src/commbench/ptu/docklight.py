@@ -69,6 +69,13 @@ def line(ts: float, direction: str, data: bytes | str, mode: str = "ASCII") -> s
 _RESET_PROGRESS = re.compile(rb"^\s*(?:![TP])+\*?\s*$")
 
 
+# buffer que TERMINA num andamento de reset ainda aberto ('...!T', '...!T!P'):
+# o PTU manda um '!T'/'!P' a cada eixo que chega ao fim de curso, segundos
+# entre um e outro, e só fecha com '*'. Não quebra a linha por silêncio aí.
+_RESET_OPEN = re.compile(rb"(?:![TP])+$")
+RESET_HOLD_S = 150.0          # escolha do programa: maior que a espera do R (120 s)
+
+
 def is_reset_progress(data: bytes) -> bool:
     """'!T', '!T!P', '!T!T!P!P*'... — o PTU marcando o fim de curso de cada eixo
     durante o reset. Começa com '!' mas NÃO é erro. Como o reset leva segundos,
@@ -84,14 +91,19 @@ class RxChunker:
     byte que não <LF> também fecha a linha, para duas respostas terminadas só
     em <CR> não virarem uma. O que chega sem <LF> — o lixo de ligar o PTU, um
     prompt, uma resposta cortada — sai sozinho após `idle_s` sem bytes,
-    para nada ficar escondido.
+    para nada ficar escondido. Exceção: o andamento de um reset ('!T', '!T!T',
+    '!T!T!P'...) chega aos pedaços, segundos entre eles, e só termina no '*';
+    a linha fica aberta até o '*' (como no Docklight: '!T!T!P!P*' numa linha só),
+    ou até `hold_s`, para nada ficar escondido se o '*' nunca vier.
     """
 
-    def __init__(self, idle_s: float = 0.15) -> None:
+    def __init__(self, idle_s: float = 0.15, hold_s: float = RESET_HOLD_S) -> None:
         self.idle_s = idle_s
+        self.hold_s = hold_s
         self._buf = bytearray()
         self._ts = 0.0
         self._last = 0.0
+        self._start = 0.0
 
     def feed(self, data: bytes, ts: float) -> list[tuple[float, bytes]]:
         out: list[tuple[float, bytes]] = []
@@ -102,6 +114,7 @@ class RxChunker:
                 self._buf.clear()
             if not self._buf:
                 self._ts = ts
+                self._start = time.monotonic()
             self._buf.append(b)
             if b == 0x0A:
                 out.append((self._ts, bytes(self._buf)))
@@ -110,7 +123,11 @@ class RxChunker:
         return out
 
     def flush_idle(self, force: bool = False) -> list[tuple[float, bytes]]:
-        if self._buf and (force or time.monotonic() - self._last >= self.idle_s):
+        now = time.monotonic()
+        if (not force and _RESET_OPEN.search(self._buf)
+                and now - self._start < self.hold_s):
+            return []                                # reset em andamento: espera o '*'
+        if self._buf and (force or now - self._last >= self.idle_s):
             chunk = (self._ts, bytes(self._buf))
             self._buf.clear()
             return [chunk]

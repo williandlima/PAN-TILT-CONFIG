@@ -102,7 +102,7 @@ const ENG = s => new Paragraph({ children: runs(s), numbering: { reference: 'eng
 
 const body = [
   H1('1. OBJETIVO'),
-  P('Aplicar a configuração de produção ao pan-tilt FLIR PTU-D300E (DF › DS › RPS500 › RTS500 › DS › R) e testá-lo pela RS-485 com o PAN-TILT CONFIG 0.6.0 no modo **PRODUÇÃO**. O programa executa tudo sozinho: posiciona os dois eixos em +20° e −20°, confere a resolução (42.631579 "/contagem), os limites de curso (PN −14186, PX 14186, TN −7599, TX 2533) e a velocidade de reset (500), e emite a folha de resultados (APROVADO ou REPROVADO) em PDF.'),
+  P('Aplicar a configuração de produção ao pan-tilt FLIR PTU-D300E (DF › DS › RPS500 › RTS500 › DS › R) e testá-lo pela RS-485 com o PAN-TILT CONFIG 0.6.1 no modo **PRODUÇÃO**. O programa executa tudo sozinho: posiciona os dois eixos em +20° e −20°, confere a resolução (42.631579 "/contagem), os limites de curso (PN −14186, PX 14186, TN −7599, TX 2533) e a velocidade de reset (500), e emite a folha de resultados (APROVADO ou REPROVADO) em PDF.'),
   box('ATENÇÃO', [
     '**Movimento sem aviso:** ao ser energizado e no reset (R), o PTU leva os dois eixos até os limites de curso; no teste, vai a +20° e −20°. Manter o curso livre de pessoas, cabos e obstáculos durante todo o procedimento.',
     '**DF apaga a configuração:** o procedimento restaura a configuração de fábrica (DF) e grava a de produção (DS). A configuração anterior fica registrada na folha de resultados (seção 4 da folha).',
@@ -116,7 +116,7 @@ const body = [
   table([900, 5638, 1300, 1800], ['ITEM', 'DESCRIÇÃO', 'QUANT.', 'CÓDIGO'], [
     ['1', 'Posicionador pan-tilt FLIR PTU-D300E', '1', '—'],
     ['2', 'Fonte de alimentação CC Keysight N5766A', '1', '—'],
-    ['3', 'Notebook Windows 10/11 64 bits com o PAN-TILT CONFIG 0.6.0 (versão portátil)', '1', '—'],
+    ['3', 'Notebook Windows 10/11 64 bits com o PAN-TILT CONFIG 0.6.1 (versão portátil)', '1', '—'],
     ['4', 'Conversor USB/RS-485 Black Box SP390A-R2, com cabo até a porta host do PTU', '1', '—'],
   ], { center: [0, 2, 3] }),
   spacer(),

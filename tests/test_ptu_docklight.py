@@ -45,6 +45,37 @@ def test_rx_partial_waits_for_idle_then_flushes():
     assert c.flush_idle() == [(2.0, b"\x00?\x01")]
 
 
+def test_rx_reset_pieces_stay_on_one_line_until_star():
+    # PTU real: '!T' ... '!T' ... '!P' ... '!P' ... '*', segundos entre os pedaços
+    import time
+    c = RxChunker(idle_s=0.02)
+    assert c.feed(b"R\r\n", 1.0) == [(1.0, b"R\r\n")]
+    for piece in (b"!T", b"!T", b"!P", b"!P"):
+        assert c.feed(piece, 2.0) == []
+        time.sleep(0.04)
+        assert c.flush_idle() == []              # silêncio não quebra o reset
+    assert c.feed(b"*\r\n", 3.0) == [(2.0, b"!T!T!P!P*\r\n")]
+
+
+def test_rx_reset_without_crlf_closes_after_star_and_idle():
+    import time
+    c = RxChunker(idle_s=0.02)
+    c.feed(b"Initializing...!T!T!P!P", 1.0)
+    time.sleep(0.04)
+    assert c.flush_idle() == []
+    c.feed(b"*", 1.5)
+    time.sleep(0.04)
+    assert c.flush_idle() == [(1.0, b"Initializing...!T!T!P!P*")]
+
+
+def test_rx_reset_without_star_is_shown_after_hold():
+    import time
+    c = RxChunker(idle_s=0.01, hold_s=0.05)
+    c.feed(b"!T!T", 1.0)
+    time.sleep(0.07)
+    assert c.flush_idle() == [(1.0, b"!T!T")]   # nada fica escondido
+
+
 def test_rx_chunk_keeps_timestamp_of_first_byte():
     c = RxChunker()
     c.feed(b"* Tilt", 5.0)

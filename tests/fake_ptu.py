@@ -123,11 +123,14 @@ class FakePtu:
         return "! Illegal command"
 
     def _reset(self) -> None:
-        time.sleep(self.reset_s / 2)
-        self._send(b"!T!T")
-        time.sleep(self.reset_s / 2)
-        self.pos = {"PP": 0, "TP": 0}
-        self._send(b"!P!P*\r\n")
+        # como no PTU real: um pedaço por fim de curso, com pausas maiores que a
+        # quebra por silêncio da tela (0,15 s), e o '*' sozinho no fim
+        pieces = [b"!T", b"!T", b"!P", b"!P", b"*\r\n"]
+        for i, piece in enumerate(pieces):
+            time.sleep(max(self.reset_s / len(pieces), 0.25))
+            if i == len(pieces) - 1:
+                self.pos = {"PP": 0, "TP": 0}
+            self._send(piece)
 
     def power_cycle(self) -> None:
         """Desliga e liga: volta ao que foi gravado e manda a mensagem de partida."""

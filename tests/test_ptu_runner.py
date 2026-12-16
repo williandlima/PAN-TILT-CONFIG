@@ -139,6 +139,18 @@ def test_reset_waits_for_the_final_star():
     assert "RESET" in b.seq.prompt
 
 
+def test_reset_in_pieces_with_star_alone_passes():
+    # PTU real (reprovava na 0.6.0): cada pedaço numa linha e o '*' sozinho no fim
+    b = Bench(production_steps())
+    _until(b, "R")
+    b.reply("R", "!T", "!T", "!P", "!P")
+    assert b.seq.current.comando == "R"
+    b.reply("*")
+    r = next(s for s in b.seq.steps if s.comando == "R")
+    assert r.status == OK and r.obtido == "!T!T!P!P*"
+    assert b.seq.current.comando == "A"
+
+
 def test_reset_bare_star_is_only_the_acceptance():
     # '*' logo depois do R é só o aceite: o passo espera o fim do reset
     b = Bench(production_steps())

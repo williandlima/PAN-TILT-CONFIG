@@ -176,6 +176,7 @@ class Sequencer:
     started: float = 0.0
     finished: float = 0.0
     _t0: float = 0.0
+    _reset_buf: str = ""
 
     # ------------------------------------------------------------ controle
     @property
@@ -221,18 +222,21 @@ class Sequencer:
         s = text.strip()
         if not s or s[0] not in "*!":
             return                                   # eco, texto livre
-        if _RESET_PROGRESS.match(s):
-            # andamento de um reset: só encerra o passo do R, quando termina em '*'
-            if step.espera == "reset" and s.endswith("*"):
-                self._close(step, OK, s, "", now)
+        if step.espera == "reset" and (_RESET_PROGRESS.match(s) or s == "*"):
+            # o andamento do reset pode chegar aos pedaços ('!T', '!T', '!P', '!P',
+            # '*'): junta tudo; termina no primeiro '*' que vem DEPOIS de algum
+            # '!T'/'!P'. Um '*' antes de qualquer andamento é só o aceite do R.
+            if s == "*" and not self._reset_buf:
+                self.data["R_aceite"] = s
+                return
+            self._reset_buf += s
+            if s.endswith("*"):
+                self._close(step, OK, self._reset_buf, "", now)
             return
+        if _RESET_PROGRESS.match(s):
+            return                                   # andamento de reset fora do passo do R
         if s.startswith("!"):
             self._close(step, AVISO if step.aviso else FALHA, s, "PTU respondeu com erro", now)
-            return
-        if step.espera == "reset":
-            # '*' sozinho pode ser só o aceite do R, antes do movimento: o passo
-            # continua esperando a linha que fecha o reset ('!T!T!P!P*', fonte: driver)
-            self.data["R_aceite"] = s
             return
         value = s.lstrip("* ").strip()
         if step.chave:
@@ -262,6 +266,7 @@ class Sequencer:
             return
         step.status = EXECUTANDO
         self._t0 = now
+        self._reset_buf = ""
         self.state, self.prompt = "rodando", step.mensagem
         self.on_change()
         if not self.send(step.comando):
