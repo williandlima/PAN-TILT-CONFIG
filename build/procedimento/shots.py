@@ -61,10 +61,11 @@ def _ask_password(parent, title, label):
     pump(0.3)
     dlg.grab().save(str(OUT / "f12_senha.png"))
     dlg.close()
-    return A.DEFAULT_ENG_PASSWORD, True
+    return FIG_PW, True
 
 
 A.ask_password = _ask_password
+FIG_PW = "figura1234"          # senha só destas figuras (a inicial obriga troca no 1º acesso)
 
 
 def pump(s, until=lambda: False):
@@ -92,6 +93,8 @@ def window(f, mode):
     w._port_desc = lambda: "COM10 9600 8N1"
     w.resize(1400, 860)
     w.show()
+    if mode == A.ENG:
+        w.set_eng_password(FIG_PW)
     w.set_op_mode(mode)
     w.port.setEditText(f.url)
     return w
