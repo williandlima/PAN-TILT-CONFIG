@@ -84,7 +84,7 @@ class Step:
     titulo: str
     comando: str
     esperado: str = "*"
-    grupo: str = "config"             # "inicial" | "config" | "posicao" | "check" | "final"
+    grupo: str = "config"             # "inicial" | "config" | "posicao" | "reset_final" | "check" | "final"
     chave: str = ""                   # onde guardar o valor lido em Sequencer.data
     alvo: float | None = None         # valor numérico que a resposta tem de trazer
     casas: int = 0                    # casas decimais conferidas em `alvo`
@@ -120,7 +120,8 @@ MSG_RESET = ("RESET EM ANDAMENTO (R): os eixos vão até os limites de curso e v
 
 def production_steps(target: int = TARGET_RESET_SPEED) -> list[Step]:
     """Procedimento de produção: leitura inicial, configuração de produção
-    (DF > DS > RPS > RTS > DS > R), posicionamento ±20° e checks."""
+    (DF > DS > RPS > RTS > DS > R), pan e tilt a ±20° (um eixo de cada vez),
+    novo reset e checks."""
     t = str(target)
     steps = reading_steps("inicial", with_version=True) + [
         Step("Restaurar configuração de fábrica (DF)", "DF"),
@@ -131,20 +132,26 @@ def production_steps(target: int = TARGET_RESET_SPEED) -> list[Step]:
         Step("Reset (R)", "R", "fim do reset (*)", espera="reset", mensagem=MSG_RESET),
         Step("Aguardar os eixos pararem (A)", "A", espera="movimento", mensagem=MSG_RESET),
     ]
-    for deg in (TEST_ANGLE_DEG, -TEST_ANGLE_DEG):
-        c = counts_for(deg)
-        sig = f"{deg:+.0f}°"
-        msg = f"POSICIONANDO PAN E TILT EM {sig}. Mantenha o curso livre."
-        steps += [
-            Step(f"Posicionar pan em {sig}", f"PP{c}", grupo="posicao", critico=False, mensagem=msg),
-            Step(f"Posicionar tilt em {sig}", f"TP{c}", grupo="posicao", critico=False, mensagem=msg),
-            Step(f"Aguardar fim do movimento (A)", "A", grupo="posicao", critico=False,
-                 espera="movimento", mensagem=msg),
-            Step(f"Conferir posição do pan em {sig}", "PP", str(c), "posicao", f"pos_PP{sig}",
-                 alvo=c, critico=False, graus=deg),
-            Step(f"Conferir posição do tilt em {sig}", "TP", str(c), "posicao", f"pos_TP{sig}",
-                 alvo=c, critico=False, graus=deg),
-        ]
+    # um eixo de cada vez, nos dois sentidos: pan +20°, pan −20°, tilt +20°, tilt −20°
+    for axis, nome in (("PP", "pan"), ("TP", "tilt")):
+        for deg in (TEST_ANGLE_DEG, -TEST_ANGLE_DEG):
+            c = counts_for(deg)
+            sig = f"{deg:+.0f}°"
+            msg = f"MOVENDO O {nome.upper()} PARA {sig}. Mantenha o curso livre."
+            steps += [
+                Step(f"Mover {nome} para {sig}", f"{axis}{c}", grupo="posicao", critico=False, mensagem=msg),
+                Step("Aguardar fim do movimento (A)", "A", grupo="posicao", critico=False,
+                     espera="movimento", mensagem=msg),
+                Step(f"Conferir posição do {nome} em {sig}", axis, str(c), "posicao", f"pos_{axis}{sig}",
+                     alvo=c, critico=False, graus=deg),
+            ]
+    # depois dos movimentos, um novo reset: os eixos voltam à referência
+    steps += [
+        Step("Novo reset (R)", "R", "fim do reset (*)", "reset_final", espera="reset", critico=False,
+             mensagem=MSG_RESET),
+        Step("Aguardar os eixos pararem (A)", "A", grupo="reset_final", espera="movimento",
+             critico=False, mensagem=MSG_RESET),
+    ]
     res = f"{NOMINAL_RES_ARCSEC:.{RES_DECIMALS}f}"
     steps += [
         Step("Resolução do pan (\"/contagem)", "PR", res, "check", "chk_PR",

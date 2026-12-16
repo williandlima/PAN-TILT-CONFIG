@@ -50,14 +50,15 @@ reset RPS/RTS):
   na produção.
   - *Engenharia* (**pede senha**; a senha inicial é passada pela engenharia, fora dos
     documentos de produção, e no primeiro acesso o programa obriga a trocá-la; depois,
-    Modo → Alterar senha da engenharia): ao iniciar a comunicação lê a versão do firmware e a configuração
+    Modo → Alterar senha da engenharia: senha atual, nova senha, confirmação,
+    mínimo 6 caracteres): ao iniciar a comunicação lê a versão do firmware e a configuração
     atual; depois teclado e sequências livres (F1… = configuração de produção à mão).
     **Folha de engenharia**: configuração início × final, cada comando com resposta e
     tempo, erros, DS pendente.
   - *Produção* (procedimento de configuração e teste; **teclado, F1… e o botão DS
     desabilitados**): **Iniciar procedimento** executa tudo sozinho — lê firmware e
-    configuração → DF → DS → RPS500 → RTS500 → DS → R → posiciona pan e tilt em +20° e
-    −20° conferindo cada posição → confere resolução 42,631579"/contagem, PN −14186,
+    configuração → DF → DS → RPS500 → RTS500 → DS → R → move o pan a +20° e −20° e depois
+    o tilt a +20° e −20°, conferindo cada posição → novo reset (R) → confere resolução 42,631579"/contagem, PN −14186,
     PX 14186, TN −7599, TX 2533 e RPS/RTS 500 — e abre a **folha de resultados**
     com APROVADO/REPROVADO; as verificações principais vêm primeiro.
   - **Dados do pan-tilt** (modelo/PN, nº de série) e **Responsável (opcional)**

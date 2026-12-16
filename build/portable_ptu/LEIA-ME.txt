@@ -1,4 +1,4 @@
-PAN-TILT CONFIG 0.6.1 - versao PORTATIL para Windows 10/11 (64 bits)
+PAN-TILT CONFIG 0.6.2 - versao PORTATIL para Windows 10/11 (64 bits)
 Configuracao e comando do pan-tilt FLIR PTU-D300E por comandos ASCII
 ====================================================================
 
@@ -21,15 +21,17 @@ DOIS MODOS (botoes ENGENHARIA / PRODUCAO no alto, ou menu Modo)
   3. O programa faz tudo sozinho:
      le firmware e configuracao atual ->
      DF -> DS -> RPS500 -> RTS500 -> DS -> R (reset: os eixos vao aos limites) ->
-     posiciona pan e tilt em +20 graus e confere -> em -20 graus e confere ->
+     move o pan a +20 e -20 graus, depois o tilt a +20 e -20 graus,
+     conferindo cada posicao -> novo reset (R) ->
      confere resolucao (PR e TR = 42.631579), limites (PN -14186, PX 14186,
      TN -7599, TX 2533) e velocidade de reset (RPS e RTS = 500).
   4. Abre a folha com APROVADO / REPROVADO; as verificacoes principais vem
      primeiro e cada falha aparece em vermelho. "Salvar PDF...".
 
   ENGENHARIA: pede SENHA (fornecida pela engenharia, nao pela producao).
-    No primeiro acesso o programa obriga a definir uma senha nova.
-    Troque depois em Modo > "Alterar senha da engenharia..." (estando na engenharia).
+    No primeiro acesso abre "Criar senha da engenharia" (nova senha e
+    confirmacao, minimo 6 caracteres). Para trocar: Modo > "Alterar senha da
+    engenharia..." (senha atual, nova senha, confirmacao, Salvar).
     Ao Iniciar comunicacao le a versao do firmware e a configuracao atual.
     Depois e livre: teclado (comando + Enter, vai com <CR><LF>) e sequencias.
     "GRAVAR NO PTU (DS)" grava TODOS os parametros em vigor.

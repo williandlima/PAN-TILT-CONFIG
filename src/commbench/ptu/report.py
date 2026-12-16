@@ -144,6 +144,7 @@ def production_sheet(seq: Sequencer, meta: dict) -> str:
     pos = [s for s in seq.steps if s.grupo == "posicao" and s.alvo is not None]
     conf = [s for s in seq.steps if s.grupo == "config"]
     moves = [s for s in seq.steps if s.grupo == "posicao" and s.alvo is None]
+    final_reset = [s for s in seq.steps if s.grupo == "reset_final"]
     graded = checks + pos
     ok = sum(1 for s in graded if s.status == OK)
     sub = (f"{ok} de {len(graded)} verificações aprovadas — configuração de produção "
@@ -157,7 +158,7 @@ def production_sheet(seq: Sequencer, meta: dict) -> str:
         prows.append(_row(s, ["Pan" if s.comando == "PP" else "Tilt", f"<code>{_e(s.comando)}</code>",
                               f"<b>{_e(alvo)}</b>", _pos_got(s)]))
     arows = [_row(s, [str(i), _e(s.titulo), f"<code>{_e(s.comando)}</code>", _got(s)])
-             for i, s in enumerate(conf + moves, 1)]
+             for i, s in enumerate(conf + moves + final_reset, 1)]
     initial = [s for s in seq.steps if s.grupo == "inicial" and s.comando != "V"]
     irows = [f"<tr><td>{_e(NOMES.get(s.comando, s.titulo))}</td><td><code>{_e(s.comando)}</code></td>"
              f"<td>{_got(s)}</td>{_status(s.status)}</tr>" for s in initial]
@@ -169,9 +170,9 @@ def production_sheet(seq: Sequencer, meta: dict) -> str:
             + _failures([_step_fail(s) for s in seq.failures()])
             + "<h3>1. Verificações principais (configuração de produção)</h3>"
             + _table(["Item", "Comando", "Exigido", "Obtido", "Resultado"], crows, [34, 10, 16, 26, 14])
-            + f"<h3>2. Posicionamento em +{TEST_ANGLE_DEG:.0f}° e −{TEST_ANGLE_DEG:.0f}° (pan e tilt)</h3>"
+            + f"<h3>2. Posicionamento em +{TEST_ANGLE_DEG:.0f}° e −{TEST_ANGLE_DEG:.0f}° (pan e tilt, um eixo de cada vez)</h3>"
             + _table(["Eixo", "Comando", "Alvo", "Posição lida", "Resultado"], prows, [10, 10, 30, 36, 14])
-            + "<h3>3. Configuração de produção aplicada (DF › DS › RPS › RTS › DS › R) e movimentos</h3>"
+            + "<h3>3. Configuração de produção aplicada (DF › DS › RPS › RTS › DS › R), movimentos e novo reset</h3>"
             + _table(["#", "Etapa", "Comando", "Resposta", "Resultado"], arows, [5, 37, 14, 30, 14])
             + "<h3>4. Configuração encontrada no início (antes do DF)</h3>"
             + _table(["Parâmetro", "Comando", "Valor lido", "Leitura"], irows, [38, 14, 32, 16])

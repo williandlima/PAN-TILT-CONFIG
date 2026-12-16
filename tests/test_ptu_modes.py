@@ -20,6 +20,10 @@ def make_win(tmp_path, monkeypatch):
     QSettings.setPath(QSettings.Format.NativeFormat, QSettings.Scope.UserScope, str(tmp_path / "ini"))
     import commbench.ptu.app as ptu_app
     monkeypatch.setattr(ptu_app, "ask", lambda *a, **k: QMessageBox.StandardButton.Yes)
+
+    def _no_dialog(*a, **k):                       # diálogo modal num teste trava a suíte
+        raise AssertionError("diálogo de senha não esperado")
+    monkeypatch.setattr(ptu_app, "ask_new_password", _no_dialog)
     monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))
     monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: None))
     monkeypatch.setattr(ptu_app.MainWindow, "_docs_dir", lambda self: tmp_path)
@@ -82,7 +86,8 @@ def test_production_runs_procedure_in_order_and_passes(make_win):
     rx = fake.received
     assert rx[0] == "V" and rx.index("RTS") < rx.index("DF")
     assert rx[rx.index("DF"):] == ["DF", "DS", "RPS500", "RTS500", "DS", "R", "A",
-                                   "PP1689", "TP1689", "A", "PP", "TP", "PP-1689", "TP-1689", "A", "PP", "TP",
+                                   "PP1689", "A", "PP", "PP-1689", "A", "PP", "TP1689", "A", "TP", "TP-1689", "A", "TP",
+                                   "R", "A",
                                    "PR", "TR", "PN", "PX", "TN", "TX", "RPS", "RTS"]
     assert fake.saved == {"RTS": 500, "RPS": 500}
     assert w.report_dlg is not None and w.report_dlg.isVisible()
@@ -304,35 +309,72 @@ def test_engineering_needs_password(make_win, monkeypatch):
     import commbench.ptu.app as ptu_app
     from commbench.ptu.app import ENG, PROD
     w = make_win(FakePtu(), PROD)
-    answers = []
+    answers, created = [], []
     monkeypatch.setattr(ptu_app, "ask_password", lambda *a, **k: answers.pop(0))
+
+    def new_pw(parent, check_current=None):
+        created.append(check_current)
+        return created_answers.pop(0)
+    created_answers = []
+    monkeypatch.setattr(ptu_app, "ask_new_password", new_pw)
     answers.append(("errada", True))
     w.set_op_mode(ENG)
     assert w.op_mode == PROD and w.mode_btns[PROD].isChecked()
     answers.append(("", False))                   # Cancelar
     w.set_op_mode(ENG)
     assert w.op_mode == PROD
-    # primeiro acesso com a senha inicial: obriga a definir outra antes de entrar
-    answers += [(ptu_app.DEFAULT_ENG_PASSWORD, True), ("", False)]     # cancelou a troca
+    # primeiro acesso com a senha inicial: abre "Criar senha"; cancelar = não entra
+    answers.append((ptu_app.DEFAULT_ENG_PASSWORD, True))
+    created_answers.append(None)
     w.set_op_mode(ENG)
-    assert w.op_mode == PROD
-    answers += [(ptu_app.DEFAULT_ENG_PASSWORD, True), (ptu_app.DEFAULT_ENG_PASSWORD, True)]
-    w.set_op_mode(ENG)                            # a nova não pode ser a inicial
-    assert w.op_mode == PROD
-    answers += [(ptu_app.DEFAULT_ENG_PASSWORD, True), ("prim1", True), ("prim1", True)]
+    assert w.op_mode == PROD and created == [None]      # criar: sem campo de senha atual
+    answers.append((ptu_app.DEFAULT_ENG_PASSWORD, True))
+    created_answers.append("prim123")
     w.set_op_mode(ENG)
     assert w.op_mode == ENG and w.input.isEnabled() and w.has_own_password()
-    # trocar a senha: só dentro da engenharia, e vale para a próxima entrada
-    answers += [("nova123", True), ("nova123", True)]
+    # alterar: o diálogo recebe a conferência da senha atual
+    created_answers.append("nova1234")
     assert w.change_eng_password()
+    assert created[-1] is not None and created[-1]("nova1234") and not created[-1]("x")   # já salva
     w.set_op_mode(PROD)
-    answers.append((ptu_app.DEFAULT_ENG_PASSWORD, True))
-    w.set_op_mode(ENG)                            # voltou a pedir; a antiga não vale mais
+    answers.append(("prim123", True))
+    w.set_op_mode(ENG)                            # a antiga não vale mais
     assert w.op_mode == PROD
-    answers.append(("nova123", True))
+    answers.append(("nova1234", True))
     w.set_op_mode(ENG)
-    assert w.op_mode == ENG and not answers
-    assert "nova123" not in str(w.settings.value("eng_senha"))   # só o hash fica guardado
+    assert w.op_mode == ENG and not answers and not created_answers
+    assert "nova1234" not in str(w.settings.value("eng_senha"))   # só o hash fica guardado
+
+
+def test_password_dialog_usual_rules(make_win):
+    from commbench.ptu.app import DEFAULT_ENG_PASSWORD, PasswordDialog, password_problem
+    assert password_problem("abc", "abc")                         # curta
+    assert password_problem(DEFAULT_ENG_PASSWORD, DEFAULT_ENG_PASSWORD)
+    assert password_problem("abcdef", "abcdeX")                   # confirmação
+    assert password_problem(" abcdef", " abcdef")                 # espaço nas pontas
+    assert password_problem("abcdef", "abcdef") == ""
+    # alterar: senha atual, nova, confirmação; Salvar só com tudo certo
+    d = PasswordDialog(None, check_current=lambda pw: pw == "atual1")
+    assert not d.save_btn.isEnabled() and d.current.isVisibleTo(d)
+    d.new.setText("novaA1"); d.confirm.setText("novaA1")
+    assert not d.save_btn.isEnabled()                             # falta a atual
+    d.current.setText("errada")
+    assert d.save_btn.isEnabled()
+    d._save()
+    assert d.result() == 0 and "incorreta" in d.error.text()      # não fecha
+    d.current.setText("novaA1")
+    assert not d.save_btn.isEnabled() and "diferente da atual" in d.error.text()
+    d.current.setText("atual1")
+    d.show_pw.setChecked(True)
+    from PySide6.QtWidgets import QLineEdit
+    assert d.new.echoMode() == QLineEdit.EchoMode.Normal
+    d._save()
+    assert d.result() == 1
+    # criar (primeiro acesso): sem campo de senha atual
+    c = PasswordDialog(None, None)
+    assert not c.current.isVisibleTo(c)
+    c.new.setText("primeira"); c.confirm.setText("primeira")
+    assert c.save_btn.isEnabled()
 
 
 def test_program_always_opens_in_production(make_win):

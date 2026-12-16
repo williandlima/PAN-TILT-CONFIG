@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QDial
                                QHeaderView, QInputDialog, QLabel, QLineEdit, QMainWindow,
                                QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QStackedWidget,
                                QStyle, QTabBar, QTableWidget, QTableWidgetItem, QTextBrowser,
-                               QVBoxLayout, QWidget, QButtonGroup)
+                               QVBoxLayout, QWidget, QButtonGroup, QCheckBox)
 
 from commbench.core.clock import now
 from commbench.core.records import Direction
@@ -50,7 +50,7 @@ from commbench.ptu.runner import (AVISO, EXECUTANDO, FALHA, NAO_EXEC, OK,
 from commbench.transports.serial_t import SerialConfig, SerialTransport, list_serial_ports
 
 APP_NAME = "PAN-TILT CONFIG"
-APP_VERSION = "0.6.1"
+APP_VERSION = "0.6.2"
 BAUDS = ["9600", "19200", "38400", "57600", "115200"]
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
 FILE_FILTER = f"Projeto PAN-TILT CONFIG (*{EXT});;Todos os arquivos (*)"
@@ -90,6 +90,103 @@ def ask(parent, title: str, text: str, buttons=_YES_NO) -> QMessageBox.StandardB
 # na hora. Ela não aparece nos documentos que vão para a produção.
 DEFAULT_ENG_PASSWORD = "engenharia"
 _PW_ITER = 200_000
+PW_MIN = 6                    # regra usual de tamanho mínimo
+
+
+def password_problem(new: str, confirm: str) -> str:
+    """'' se a nova senha serve; senão o motivo, para mostrar no diálogo."""
+    if len(new) < PW_MIN:
+        return f"A nova senha precisa ter pelo menos {PW_MIN} caracteres."
+    if new.strip() != new:
+        return "A senha não pode começar nem terminar com espaço."
+    if new == DEFAULT_ENG_PASSWORD:
+        return "A nova senha não pode ser a senha inicial."
+    if confirm != new:
+        return "A confirmação não confere com a nova senha."
+    return ""
+
+
+class PasswordDialog(QDialog):
+    """Criar ou alterar a senha da engenharia, no padrão usual: senha atual
+    (só para alterar), nova senha, confirmação, 'Mostrar senhas', a regra
+    escrita, o erro na própria janela e Salvar só habilitado com tudo certo."""
+
+    def __init__(self, parent=None, check_current=None) -> None:
+        super().__init__(parent)
+        self.check_current = check_current          # None = criar (primeiro acesso)
+        creating = check_current is None
+        self.setWindowTitle("Criar senha da engenharia" if creating else "Alterar senha da engenharia")
+        self.setMinimumWidth(440)
+        lay = QVBoxLayout(self)
+        intro = QLabel("Primeiro acesso: crie a senha do modo engenharia. A senha inicial deixa de valer."
+                       if creating else "Digite a senha atual e a nova senha.")
+        intro.setWordWrap(True)
+        lay.addWidget(intro)
+        form = QFormLayout()
+        self.current = QLineEdit()
+        self.new = QLineEdit()
+        self.confirm = QLineEdit()
+        for e in (self.current, self.new, self.confirm):
+            e.setEchoMode(QLineEdit.EchoMode.Password)
+            e.textChanged.connect(self._validate)
+        if not creating:
+            form.addRow("Senha atual", self.current)
+        else:
+            self.current.hide()
+        form.addRow("Nova senha", self.new)
+        form.addRow("Confirmar nova senha", self.confirm)
+        lay.addLayout(form)
+        self.show_pw = QCheckBox("Mostrar senhas")
+        self.show_pw.toggled.connect(self._toggle_show)
+        lay.addWidget(self.show_pw)
+        rule = QLabel(f"Mínimo de {PW_MIN} caracteres, diferente da senha inicial.")
+        rule.setStyleSheet(f"color:{theme.MUTED}")
+        lay.addWidget(rule)
+        self.error = QLabel("")
+        self.error.setWordWrap(True)
+        self.error.setStyleSheet(f"color:{theme.ERROR}; font-weight:600")
+        lay.addWidget(self.error)
+        bb = QDialogButtonBox()
+        self.save_btn = bb.addButton("Salvar", QDialogButtonBox.ButtonRole.AcceptRole)
+        self.save_btn.setObjectName("Primary")
+        bb.addButton("Cancelar", QDialogButtonBox.ButtonRole.RejectRole).clicked.connect(self.reject)
+        self.save_btn.clicked.connect(self._save)
+        lay.addWidget(bb)
+        (self.new if creating else self.current).setFocus()
+        self._validate()
+
+    def _toggle_show(self, on: bool) -> None:
+        mode = QLineEdit.EchoMode.Normal if on else QLineEdit.EchoMode.Password
+        for e in (self.current, self.new, self.confirm):
+            e.setEchoMode(mode)
+
+    def _validate(self) -> bool:
+        need_current = self.check_current is not None and not self.current.text()
+        problem = password_problem(self.new.text(), self.confirm.text())
+        # o erro só aparece depois que a pessoa começou a digitar a confirmação
+        show = problem if self.confirm.text() or len(self.new.text()) >= PW_MIN else ""
+        if not problem and self.check_current is not None and self.new.text() == self.current.text():
+            problem = show = "A nova senha precisa ser diferente da atual."
+        self.error.setText(show)
+        ok = not problem and not need_current
+        self.save_btn.setEnabled(ok)
+        return ok
+
+    def _save(self) -> None:
+        if not self._validate():
+            return
+        if self.check_current is not None and not self.check_current(self.current.text()):
+            self.error.setText("Senha atual incorreta.")
+            self.current.selectAll()
+            self.current.setFocus()
+            return
+        self.accept()
+
+
+def ask_new_password(parent, check_current=None) -> str | None:
+    """A nova senha, ou None se cancelou. `check_current` None = criar (primeiro acesso)."""
+    dlg = PasswordDialog(parent, check_current)
+    return dlg.new.text() if dlg.exec() == QDialog.DialogCode.Accepted else None
 
 
 def _pw_hash(pw: str, salt: str) -> str:
@@ -534,8 +631,8 @@ class MainWindow(QMainWindow):
         lay.addWidget(section_title("Procedimento de configuração e teste"))
         info = QLabel(f"Automático: lê firmware e configuração atual, aplica a configuração de "
                       f"produção (DF › DS › RPS{TARGET_RESET_SPEED} › RTS{TARGET_RESET_SPEED} › DS › R), "
-                      f"posiciona em ±{TEST_ANGLE_DEG:.0f}° e confere resolução, limites e "
-                      f"velocidade de reset.")
+                      f"move pan e tilt a ±{TEST_ANGLE_DEG:.0f}° (um eixo de cada vez), faz um novo "
+                      f"reset e confere resolução, limites e velocidade de reset.")
         info.setWordWrap(True)
         info.setStyleSheet(f"color:{theme.MUTED}")
         lay.addWidget(info)
@@ -1093,26 +1190,23 @@ class MainWindow(QMainWindow):
         return "$" in str(self.settings.value("eng_senha", "") or "")
 
     def change_eng_password(self) -> bool:
-        if self.op_mode != ENG:
-            QMessageBox.information(self, "Senha da engenharia",
-                                    "Entre no modo engenharia (com a senha atual) para alterar a senha.")
+        """Modo → Alterar senha da engenharia: pede a senha atual, a nova e a confirmação."""
+        if self.running:
             return False
-        return self._new_password("Nova senha (mínimo 4 caracteres):")
-
-    def _new_password(self, label: str) -> bool:
-        new, ok = ask_password(self, "Senha da engenharia", label)
-        if not ok:
-            return False
-        if len(new) < 4 or new == DEFAULT_ENG_PASSWORD:
-            QMessageBox.warning(self, "Senha da engenharia",
-                                "A senha precisa ter pelo menos 4 caracteres e ser diferente da inicial.")
-            return False
-        again, ok = ask_password(self, "Senha da engenharia", "Repita a nova senha:")
-        if not ok or again != new:
-            QMessageBox.warning(self, "Senha da engenharia", "As senhas não conferem. Nada foi alterado.")
+        new = ask_new_password(self, self.check_eng_password)
+        if new is None:
             return False
         self.set_eng_password(new)
-        QMessageBox.information(self, "Senha da engenharia", "Senha alterada.")
+        self.statusBar().showMessage("Senha da engenharia alterada.", 5000)
+        return True
+
+    def _create_password(self) -> bool:
+        """Primeiro acesso: troca obrigatória da senha inicial."""
+        new = ask_new_password(self, None)
+        if new is None:
+            return False
+        self.set_eng_password(new)
+        self.statusBar().showMessage("Senha da engenharia criada.", 5000)
         return True
 
     def set_op_mode(self, mode: str) -> None:
@@ -1126,9 +1220,7 @@ class MainWindow(QMainWindow):
                     QMessageBox.warning(self, "Modo engenharia", "Senha incorreta.")
                 self.mode_btns[self.op_mode].setChecked(True)
                 return
-            if not self.has_own_password() and not self._new_password(
-                    "Primeiro acesso: defina a senha da engenharia (mínimo 4 caracteres, "
-                    "diferente da inicial):"):
+            if not self.has_own_password() and not self._create_password():
                 self.mode_btns[self.op_mode].setChecked(True)   # sem trocar a inicial, não entra
                 return
             self.eng_unlocked = True
@@ -1178,7 +1270,9 @@ class MainWindow(QMainWindow):
                f"• restaurar a configuração de FÁBRICA (DF) e gravar (DS);\n"
                f"• programar a velocidade de reset de pan e tilt em {TARGET_RESET_SPEED} e GRAVAR (DS);\n"
                "• fazer o RESET (R): os eixos vão até os limites de curso;\n"
-               f"• posicionar pan e tilt em +{TEST_ANGLE_DEG:.0f}° e −{TEST_ANGLE_DEG:.0f}°;\n"
+               f"• mover o pan a +{TEST_ANGLE_DEG:.0f}° e −{TEST_ANGLE_DEG:.0f}°, depois o tilt a "
+               f"+{TEST_ANGLE_DEG:.0f}° e −{TEST_ANGLE_DEG:.0f}°, conferindo cada posição;\n"
+               "• fazer um NOVO RESET (R);\n"
                "• conferir resolução, limites e velocidade de reset.\n\n"
                "Mantenha o curso dos eixos livre. Iniciar?") != QMessageBox.StandardButton.Yes:
             return
@@ -1330,7 +1424,7 @@ class MainWindow(QMainWindow):
         self.input.setPlaceholderText(
             "Digite o comando (ex.: RPS) e tecle Enter — vai com <CR><LF>" if eng
             else "Teclado desabilitado no modo produção (use ▶ Iniciar procedimento)")
-        self.pw_action.setEnabled(eng and not run)
+        self.pw_action.setEnabled(not run)          # pede a senha atual: vale nos dois modos
         for a in self.eng_actions:                   # projeto e sequências: só na engenharia
             a.setEnabled(eng and not run)
         self.seq_menu.menuAction().setEnabled(eng)

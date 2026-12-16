@@ -6,7 +6,8 @@ from commbench.ptu.runner import (AVISO, FALHA, LIMITS, NAO_EXEC, OK, RESET_TIME
 
 LIM = {c: v for c, _, v in LIMITS}
 CONFIG = ["DF", "DS", "RPS500", "RTS500", "DS", "R", "A"]
-MOVES = ["PP1689", "TP1689", "A", "PP", "TP", "PP-1689", "TP-1689", "A", "PP", "TP"]
+MOVES = ["PP1689", "A", "PP", "PP-1689", "A", "PP", "TP1689", "A", "TP", "TP-1689", "A", "TP",
+         "R", "A"]                       # um eixo de cada vez, depois um novo reset
 CHECKS = ["PR", "TR", "PN", "PX", "TN", "TX", "RPS", "RTS"]
 
 
