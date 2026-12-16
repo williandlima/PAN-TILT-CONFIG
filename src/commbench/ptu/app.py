@@ -1109,12 +1109,15 @@ class MainWindow(QMainWindow):
         if d == "RX":
             # o tracker trata o andamento do reset: só a linha final ('...*') responde ao R
             text = data.decode("ascii", "replace")
-            cmd = self.tracker.received(text)
-            if cmd and text.lstrip().startswith("*"):
+            pairs = self.tracker.received_all(text)
+            for cmd, resp in pairs:              # cada resposta da linha, com o seu comando
+                if not resp.lstrip().startswith("*"):
+                    continue                     # recusado ('!'): não mudou nada no PTU
                 if cmd == "DS":
                     self.pending_ds = False
                 elif changes_setting(cmd):
                     self.pending_ds = True
+            if pairs:
                 self._refresh_ds()
             self._refresh_position()
 

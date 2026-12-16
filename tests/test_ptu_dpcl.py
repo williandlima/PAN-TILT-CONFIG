@@ -148,3 +148,58 @@ def test_error_inside_a_line_of_responses():
     tr.sent("PP0 TP99999")
     tr.received("* ! Maximum allowable Tilt position is 2533")
     assert [x.is_error for x in tr.log] == [False, True]
+
+
+def test_response_during_reset_goes_to_its_own_command():
+    # PARAR (H) ou uma consulta durante o reset: a resposta é do comando, não do R
+    tr = ResponseTracker()
+    tr.sent("R")
+    assert tr.received("!T") is None
+    tr.sent("H")
+    assert tr.received("*") == "H"                       # '*' sozinho depois do '!T', mas H esperando
+    tr.sent("PP")
+    assert tr.received("* Current Pan position is 7") == "PP"
+    assert tr.received("!T!P!P*") == "R"
+    assert [(x.command, x.response) for x in tr.log] == [
+        ("H", "*"), ("PP", "* Current Pan position is 7"), ("R", "!T!T!P!P*")]
+    assert not any(x.is_error for x in tr.log)
+
+
+def test_star_alone_with_only_r_pending_is_its_acceptance():
+    tr = ResponseTracker()
+    tr.sent("R")
+    assert tr.received("*") is None                      # aceite: o R continua esperando
+    assert tr.received("!T!T!P!P*") == "R"
+
+
+def test_command_behind_r_expires_on_its_own_limit():
+    tr = ResponseTracker(stale_s=0.02, reset_stale_s=5.0)
+    tr.sent("R")
+    tr.sent("PP")
+    time.sleep(0.05)
+    tr.expire()
+    assert [(x.command, x.response) for x in tr.log] == [("PP", None)]
+    assert tr.pending() == ["R"]
+
+
+def test_received_all_gives_every_pair_in_order():
+    tr = ResponseTracker()
+    tr.sent("RPS500 PP0")
+    assert tr.received_all("* *") == [("RPS500", "*"), ("PP0", "*")]
+    tr.sent("PP0 RPS99999")
+    assert tr.received_all("* ! Illegal argument") == [("PP0", "*"), ("RPS99999", "! Illegal argument")]
+
+
+def test_single_pending_command_keeps_the_whole_verbose_line():
+    # com um comando só esperando, a linha inteira é a resposta dele
+    tr = ResponseTracker()
+    tr.sent("XYZ")
+    assert tr.received_all("! Illegal command ! check *") == [("XYZ", "! Illegal command ! check *")]
+
+
+def test_split_only_on_bare_markers():
+    tr = ResponseTracker()
+    tr.sent("PP TP")
+    pairs = tr.received_all("* Current Pan position is 3 *Note * Current Tilt position is 4")
+    assert [c for c, _ in pairs] == ["PP", "TP"]
+    assert pairs[0][1] == "* Current Pan position is 3 *Note"

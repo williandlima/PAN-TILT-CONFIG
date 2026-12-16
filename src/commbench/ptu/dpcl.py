@@ -20,9 +20,11 @@ from dataclasses import dataclass, field
 _NUMBER = re.compile(r"[-+]?\d+(?:\.\d+)?")
 # andamento do reset: "!T", "!T!P", "!T!T!P!P*" (mesma regra de docklight/runner)
 _RESET_LINE = re.compile(r"^\s*(?:![TP])+\*?\s*$")
-# várias respostas na mesma linha ("* *", "* 10 ! Illegal"): cada '*'/'!' depois
-# de um espaço começa uma resposta nova
-_RESPONSE_SPLIT = re.compile(r"\s+(?=[*!])")
+# várias respostas na mesma linha ("* *", "* 10 ! Illegal"): um '*'/'!' SOLTO
+# (seguido de espaço ou do fim da linha) depois de um espaço começa uma resposta
+# nova. Só se divide quando há mais de um comando esperando, e nunca em mais
+# pedaços do que comandos esperando: com um comando só, a linha inteira é dele.
+_RESPONSE_SPLIT = re.compile(r"\s+(?=[*!](?:\s|$))")
 
 
 class LineAssembler:
@@ -144,6 +146,7 @@ class ResponseTracker:
         # o R só responde quando os dois eixos chegam ao fim de curso e voltam
         # ('!T!T!P!P*', dezenas de segundos): não pode vencer no tempo de um comando comum
         self.reset_stale_s = reset_stale_s
+        self._reset_buf = ""                  # andamento do reset do R pendente ('!T!T...')
         self.log: list[Exchange] = []
 
     def sent(self, text: str, wall_ts: float | None = None) -> None:
@@ -151,6 +154,10 @@ class ResponseTracker:
         wall = time.time() if wall_ts is None else wall_ts
         for cmd in split_commands(text):
             self._pending.append((now, cmd.upper(), wall))
+
+    def pending(self) -> list[str]:
+        """Comandos ainda esperando resposta, na ordem."""
+        return [cmd for _t, cmd, _w in self._pending]
 
     def _record(self, ex: Exchange) -> None:
         self.log.append(ex)
@@ -161,43 +168,88 @@ class ResponseTracker:
         return self.reset_stale_s if cmd == "R" else self.stale_s
 
     def expire(self, now: float | None = None) -> None:
-        """Comando sem resposta em `stale_s` entra no registro como 'sem resposta'."""
+        """Comando sem resposta no seu tempo-limite entra no registro como 'sem resposta'.
+
+        O limite é por comando: `reset_stale_s` para o R, `stale_s` para os outros.
+        Um comando enviado durante o reset vence no seu próprio tempo, mesmo com
+        o R ainda esperando na frente dele.
+        """
         now = time.monotonic() if now is None else now
-        while self._pending and now - self._pending[0][0] > self._limit(self._pending[0][1]):
-            _, cmd, wall = self._pending.popleft()
-            self._record(Exchange(wall, cmd, None, None))
+        keep: deque[tuple[float, str, float]] = deque()
+        for i, (t0, cmd, wall) in enumerate(self._pending):
+            if now - t0 > self._limit(cmd):
+                if i == 0 and cmd == "R":
+                    self._reset_buf = ""
+                self._record(Exchange(wall, cmd, None, None))
+            else:
+                keep.append((t0, cmd, wall))
+        self._pending = keep
 
     def received(self, line: str) -> str | None:
-        """Processa uma linha recebida. Devolve o (último) comando casado, ou None.
+        """Processa uma linha recebida. Devolve o (último) comando casado, ou None."""
+        pairs = self.received_all(line)
+        return pairs[-1][0] if pairs else None
+
+    def received_all(self, line: str) -> list[tuple[str, str]]:
+        """Processa uma linha recebida. Devolve cada (comando, resposta) casado, na ordem.
 
         Uma linha pode trazer várias respostas ("PP0 TP0" -> "* *"): cada uma
-        casa com o seu comando, na ordem.
+        casa com o seu comando.
         """
         s = line.strip()
         if not s or s[0] not in "*!":
-            return None                       # eco do comando ou texto livre
-        if _RESET_LINE.match(s):
-            return self._one(s)
-        last = None
-        for part in _RESPONSE_SPLIT.split(s):
-            cmd = self._one(part)
-            last = cmd or last
-        return last
-
-    def _one(self, s: str) -> str | None:
+            return []                         # eco do comando ou texto livre
         now = time.monotonic()
         self.expire(now)
         if _RESET_LINE.match(s):
-            # andamento de um reset ('!T', '!T!P'...): não é resposta. Só a linha
-            # final ('...*') responde a um R pendente; sem R pendente, é ignorada.
-            if not (s.endswith("*") and self._pending and self._pending[0][1] == "R"):
+            parts = [s]
+        else:
+            takers = sum(1 for c in self.pending() if c != "R")
+            parts = (_RESPONSE_SPLIT.split(s, maxsplit=takers - 1) if takers > 1 else [s])
+        out = []
+        for part in parts:
+            got = self._one(part, now)
+            if got is not None:
+                out.append(got)
+        return out
+
+    def _take(self, idx: int, resp: str, now: float) -> tuple[str, str]:
+        t0, cmd, wall = self._pending[idx]
+        del self._pending[idx]
+        if cmd == "R":
+            self._reset_buf = ""
+        self._record(Exchange(wall, cmd, resp, (now - t0) * 1000.0))
+        self._apply(cmd, resp)
+        return cmd, resp
+
+    def _one(self, s: str, now: float) -> tuple[str, str] | None:
+        reset_head = bool(self._pending) and self._pending[0][1] == "R"
+        if _RESET_LINE.match(s):
+            # andamento de um reset ('!T', '!T!P'...): não é resposta. Junta os
+            # pedaços; o '*' final responde ao R pendente. Sem R esperando na
+            # frente (reset de ligar o PTU), é ignorado.
+            if not reset_head:
                 return None
+            self._reset_buf += s
+            return self._take(0, self._reset_buf, now) if s.endswith("*") else None
         if not self._pending:
             return None
-        t0, cmd, wall = self._pending.popleft()
-        self._record(Exchange(wall, cmd, s, (now - t0) * 1000.0))
-        self._apply(cmd, s)
-        return cmd
+        if not reset_head:
+            return self._take(0, s, now)
+        others = [i for i, (_t, cmd, _w) in enumerate(self._pending) if cmd != "R"]
+        # R esperando na frente: '*' depois do andamento fecha o reset. Com outro
+        # comando esperando, só fecha depois das marcas dos DOIS eixos ('!T' e
+        # '!P'); antes disso o '*' é a resposta daquele comando.
+        both_axes = "!T" in self._reset_buf and "!P" in self._reset_buf
+        if s == "*" and self._reset_buf and (both_axes or not others):
+            return self._take(0, self._reset_buf + s, now)
+        # outra resposta durante o reset (H/PARAR, consulta...) é do comando
+        # enviado depois do R, não do R
+        if others:
+            return self._take(others[0], s, now)
+        if s == "*":
+            return None                       # só o aceite do R: continua esperando o reset
+        return self._take(0, s, now)          # '!' de recusa do R, ou outra resposta só dele
 
     def _apply(self, cmd: str, resp: str) -> None:
         st = self.state
