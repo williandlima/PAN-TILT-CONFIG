@@ -6,7 +6,7 @@ const { Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell, WidthT
 
 const S = process.argv[2];             // pasta das telas
 const OUT = process.argv[3];
-const VERSAO = process.argv[4] || '0.7.0';
+const VERSAO = process.argv[4] || '0.7.1';
 const ANO = String(new Date().getFullYear());
 
 // ---------------------------------------------------------------- formatação ABNT
@@ -114,7 +114,7 @@ const TITLE = 'TÍTULO: PROCEDIMENTO DE CONFIGURAÇÃO E TESTE DO PAN-TILT FLIR 
 const hw = [Math.round(W * 0.46), 0, 0, 0]; hw[1] = hw[2] = Math.floor((W - hw[0]) / 3); hw[3] = W - hw[0] - hw[1] * 2;
 const header = new Header({ children: [new Table({ width: { size: W, type: WidthType.DXA }, columnWidths: hw, rows: [
   new TableRow({ children: [cell('', hw[0], { rowSpan: 3 }), cell(TITLE, hw[1] * 2 + hw[3], { span: 3, bold: true, size: 16 })] }),
-  new TableRow({ children: [cell('TIPO: PTC', hw[1], { size: 16 }), cell('REVISÃO: 05', hw[2], { size: 16 }), cell('FOLHA:', hw[3], { size: 16 })] }),
+  new TableRow({ children: [cell('TIPO: PTC', hw[1], { size: 16 }), cell('REVISÃO: 06', hw[2], { size: 16 }), cell('FOLHA:', hw[3], { size: 16 })] }),
   new TableRow({ children: [cell('CÓDIGO:', hw[1] + hw[2], { span: 2, size: 16 }), cell('PN:', hw[3], { size: 16 })] }),
 ] }), new Paragraph({ children: [], spacing: { after: 120 } })] });
 const fw = [Math.round(W * 0.24), Math.round(W * 0.24), Math.round(W * 0.32), 0]; fw[3] = W - fw[0] - fw[1] - fw[2];

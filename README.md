@@ -88,7 +88,7 @@ python build/installer_ptu/make_installer.py   # instalador .exe + partes < 4 MB
 
 - Instalador Windows 10/11 64 bits: [`releases/0.7.1/PAN-TILT-CONFIG-Setup-0.7.1.exe`](releases/0.7.1/PAN-TILT-CONFIG-Setup-0.7.1.exe)
   (SHA-256 em `releases/0.7.1/SHA256.txt`).
-- Procedimento de configuração e teste (PTC rev. 05, ABNT, modo produção):
+- Procedimento de configuração e teste (PTC rev. 06, ABNT, modo produção):
   [PDF](docs/procedimento/PTC_CONFIGURACAO-TESTE_PTU-D300E_PAN-TILT-CONFIG.pdf) ·
   [Word](docs/procedimento/PTC_CONFIGURACAO-TESTE_PTU-D300E_PAN-TILT-CONFIG.docx).
 
