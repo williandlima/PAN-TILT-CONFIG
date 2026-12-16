@@ -55,8 +55,9 @@ def win(sim_port, tmp_path_factory):
     from PySide6.QtCore import QSettings
     from PySide6.QtWidgets import QApplication, QMessageBox
     QSettings.setDefaultFormat(QSettings.Format.IniFormat)
-    QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope,
-                      str(tmp_path_factory.mktemp("ptc_settings")))
+    _cfg = str(tmp_path_factory.mktemp("ptc_settings"))
+    QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, _cfg)
+    QSettings.setPath(QSettings.Format.NativeFormat, QSettings.Scope.UserScope, _cfg)
     # diálogos de confirmação respondem "Sim" sozinhos no teste
     import commbench.ptu.app as ptu_app
     ptu_app.ask = lambda *a, **k: QMessageBox.StandardButton.Yes
@@ -68,6 +69,8 @@ def win(sim_port, tmp_path_factory):
     w = MainWindow()
     w._save_settings = lambda: None
     w.show()
+    w.eng_unlocked = True                     # estes testes são do modo engenharia (a senha tem teste próprio)
+    w.set_op_mode("Engenharia")
     w.port.setEditText(f"socket://127.0.0.1:{sim_port}")
     w.toggle_connection()
     assert w.session.is_open
@@ -255,16 +258,16 @@ def test_read_error_message_keeps_accents(win):
 
 
 # ---------------------------------------------------------------- sugestões do usuário (0.4.0)
-def test_f1_to_f5_follow_the_ptc_procedure(win):
+def test_fkeys_follow_the_production_configuration(win):
     from commbench.ptu.project import DEFAULT_SEQUENCES
     win.project.sequences = [dict(s) for s in DEFAULT_SEQUENCES]
     win._fill_sequences()
-    # mesma ordem dos passos do documento: RTS500, RPS500, RTS, RPS, DS
-    assert [s["sequence"] for s in win.project.sequences[:5]] == ["RTS500", "RPS500", "RTS", "RPS", "DS"]
+    # mesma ordem do procedimento: DF, DS, RPS500, RTS500, DS, R
+    assert [s["sequence"] for s in win.project.sequences[:6]] == ["DF", "DS", "RPS500", "RTS500", "DS", "R"]
     assert win.seq_table.cellWidget(0, 0).text() == "▶ F1"
     win.clear_comm()
-    assert win.send_sequence(0)
-    assert _pump(3, lambda: "[TX] - RTS500<CR><LF>" in win.term.toPlainText())
+    assert win.send_sequence(2)
+    assert _pump(3, lambda: "[TX] - RPS500<CR><LF>" in win.term.toPlainText())
 
 
 def test_clear_all_sequences_asks_first(win, monkeypatch):
@@ -302,7 +305,7 @@ def test_new_sequence_into_empty_list_then_restore_default(win, monkeypatch):
     win.restore_default_sequences()                 # ask = Sim na fixture
     assert win.project.sequences == DEFAULT_SEQUENCES
     win.project.sequences[0]["sequence"] = "XX"     # cópia, não a lista padrão
-    assert DEFAULT_SEQUENCES[0]["sequence"] == "RTS500"
+    assert DEFAULT_SEQUENCES[0]["sequence"] == "DF"
     win.restore_default_sequences()
 
 

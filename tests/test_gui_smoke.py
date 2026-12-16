@@ -17,8 +17,9 @@ from commbench.core.records import Direction  # noqa: E402
 @pytest.fixture(scope="module")
 def win(tmp_path_factory):
     QSettings.setDefaultFormat(QSettings.Format.IniFormat)
-    QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope,
-                      str(tmp_path_factory.mktemp("settings")))
+    _cfg = str(tmp_path_factory.mktemp("settings"))
+    QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, _cfg)
+    QSettings.setPath(QSettings.Format.NativeFormat, QSettings.Scope.UserScope, _cfg)
     app = QApplication.instance() or QApplication([])
     QCoreApplication.setOrganizationName("CommBenchTest")
     from commbench.gui import theme

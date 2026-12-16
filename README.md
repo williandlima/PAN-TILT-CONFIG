@@ -46,13 +46,20 @@ Software de **configuração e comando** do pan-tilt por comandos ASCII (DPCL da
 Opera como o Docklight no procedimento de referência (configuração da velocidade de
 reset RPS/RTS):
 
-- **Dois modos** (ENGENHARIA / PRODUÇÃO, no alto da janela):
-  - *Engenharia*: ao iniciar a comunicação lê a versão do firmware e a configuração
-    atual; depois teclado e sequências livres. **Folha de engenharia**: configuração
-    início × final, cada comando com resposta e tempo, erros, DS pendente.
-  - *Produção* (procedimento de configuração e teste): **Iniciar procedimento** executa tudo sozinho (lê firmware e
-    configuração → RTS500 → RPS500 → confere → DS → religar a fonte → confere) e
-    abre a **folha de resultados** com APROVADO/REPROVADO e as falhas.
+- **Dois modos** (ENGENHARIA / PRODUÇÃO, no alto da janela). O programa sempre abre
+  na produção.
+  - *Engenharia* (**pede senha**; a senha inicial é passada pela engenharia, fora dos
+    documentos de produção, e no primeiro acesso o programa obriga a trocá-la; depois,
+    Modo → Alterar senha da engenharia): ao iniciar a comunicação lê a versão do firmware e a configuração
+    atual; depois teclado e sequências livres (F1… = configuração de produção à mão).
+    **Folha de engenharia**: configuração início × final, cada comando com resposta e
+    tempo, erros, DS pendente.
+  - *Produção* (procedimento de configuração e teste; **teclado, F1… e o botão DS
+    desabilitados**): **Iniciar procedimento** executa tudo sozinho — lê firmware e
+    configuração → DF → DS → RPS500 → RTS500 → DS → R → posiciona pan e tilt em +20° e
+    −20° conferindo cada posição → confere resolução 42,631579"/contagem, PN −14186,
+    PX 14186, TN −7599, TX 2533 e RPS/RTS 500 — e abre a **folha de resultados**
+    com APROVADO/REPROVADO; as verificações principais vêm primeiro.
   - **Dados do pan-tilt** (modelo/PN, nº de série) e **Responsável (opcional)**
     (operador, IF) ficam à esquerda; data e hora entram sozinhas na folha.
   - As duas folhas podem ser só visualizadas ou salvas em **PDF**.

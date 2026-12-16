@@ -1,17 +1,20 @@
-"""Ensaio automático: envia um comando, espera a resposta, confere e segue.
+"""Procedimento automático: envia um comando, espera a resposta, confere e segue.
 
 Sem Qt, para ser testado sozinho. A janela injeta `send` (envia o texto +
 <CR><LF>) e repassa cada linha recebida em `on_line`; um timer chama `poll`
 para vencer os tempos de espera.
 
 O enlace do PTU é um comando → uma resposta: a resposta é a primeira linha
-que começa com '*' (aceito) ou '!' (erro). O eco do comando e as linhas da
-mensagem de partida não começam assim e são ignorados — exceto no passo de
-religar, que espera justamente a mensagem de partida.
+que começa com '*' (aceito) ou '!' (erro). O eco do comando e o andamento de
+um reset ('!T', '!T!P'...) não são resposta e são ignorados — exceto no passo
+do R, que espera justamente o fim do reset (linha terminada em '*').
 
-Dois tempos de espera são escolhas DESTE programa, não valores do PTU:
-RESPONSE_TIMEOUT_S (resposta a um comando) e POWER_TIMEOUT_S (o operador
-religar a fonte). Nenhum dos dois vem do manual.
+Os tempos de espera são escolhas DESTE programa, não valores do manual:
+RESPONSE_TIMEOUT_S (resposta a um comando), RESET_TIMEOUT_S (R) e
+MOVE_TIMEOUT_S (A, fim de um movimento).
+
+Os valores conferidos (resolução, limites, ângulo de teste) foram informados
+pela engenharia do produto para a configuração de produção; não vêm do manual.
 """
 
 import re
@@ -20,11 +23,19 @@ from typing import Callable
 
 from commbench.ptu.dpcl import last_number
 
-# Valor-alvo do procedimento PTC (velocidade de reset de pan e tilt).
-TARGET_RESET_SPEED = 500
+# ---------------------------------------------------------------- configuração de produção
+TARGET_RESET_SPEED = 500                       # RPS/RTS
+NOMINAL_RES_ARCSEC = 42.631579                 # PR/TR exigidos ("/contagem)
+RES_DECIMALS = 6                               # a resolução é conferida com 6 casas
+LIMITS = (("PN", "Limite mínimo do pan", -14186),
+          ("PX", "Limite máximo do pan", 14186),
+          ("TN", "Limite mínimo do tilt", -7599),
+          ("TX", "Limite máximo do tilt", 2533))
+TEST_ANGLE_DEG = 20.0                          # posiciona em +20° e −20° nos dois eixos
 
 RESPONSE_TIMEOUT_S = 5.0      # escolha do programa: sem resposta nesse tempo = falha de comunicação
-POWER_TIMEOUT_S = 180.0       # escolha do programa: tempo para o operador desligar e religar a fonte
+RESET_TIMEOUT_S = 120.0       # escolha do programa: tempo para o R levar os eixos aos limites e voltar
+MOVE_TIMEOUT_S = 60.0         # escolha do programa: tempo para o A (fim do movimento) responder
 
 OK, FALHA, AVISO, PENDENTE, EXECUTANDO, NAO_EXEC = (
     "OK", "FALHA", "AVISO", "PENDENTE", "EXECUTANDO", "NÃO EXECUTADO")
@@ -37,6 +48,10 @@ INITIAL_QUERIES: list[tuple[str, str]] = [
     ("TS", "Velocidade do tilt"),
     ("PU", "Limite superior de velocidade do pan"),
     ("TU", "Limite superior de velocidade do tilt"),
+    ("PN", "Limite mínimo do pan"),
+    ("PX", "Limite máximo do pan"),
+    ("TN", "Limite mínimo do tilt"),
+    ("TX", "Limite máximo do tilt"),
     ("PNU", "Limite mínimo de usuário do pan"),
     ("PXU", "Limite máximo de usuário do pan"),
     ("TNU", "Limite mínimo de usuário do tilt"),
@@ -48,7 +63,6 @@ INITIAL_QUERIES: list[tuple[str, str]] = [
 _VERSION = re.compile(r"v?(\d+\.\d+(?:\.\d+)*)", re.IGNORECASE)
 # '!T', '!T!P', '!T!T!P!P*'...: andamento do reset, NÃO é resposta a um comando
 _RESET_PROGRESS = re.compile(r"^\s*(?:![TP])+\*?\s*$")
-_BANNER_DONE = re.compile(r"Initializing.*\*", re.DOTALL | re.IGNORECASE)
 
 
 def find_version(text: str) -> str:
@@ -56,50 +70,95 @@ def find_version(text: str) -> str:
     return m.group(1) if m else ""
 
 
+def counts_for(deg: float, res_arcsec: float = NOMINAL_RES_ARCSEC) -> int:
+    """Ângulo (graus) → posição em contagens, com a resolução de produção."""
+    return round(deg * 3600.0 / res_arcsec)
+
+
+def degrees_for(counts: float, res_arcsec: float = NOMINAL_RES_ARCSEC) -> float:
+    return counts * res_arcsec / 3600.0
+
+
 @dataclass
 class Step:
     titulo: str
-    comando: str = ""                 # vazio = passo do operador (religar)
-    esperado: str = ""
-    grupo: str = "ensaio"             # "inicial" | "ensaio" | "final"
+    comando: str
+    esperado: str = "*"
+    grupo: str = "config"             # "inicial" | "config" | "posicao" | "check" | "final"
     chave: str = ""                   # onde guardar o valor lido em Sequencer.data
-    alvo: int | None = None           # valor numérico que a resposta tem de trazer
-    critico: bool = True              # FALHA aqui encerra o ensaio
+    alvo: float | None = None         # valor numérico que a resposta tem de trazer
+    casas: int = 0                    # casas decimais conferidas em `alvo`
+    critico: bool = True              # FALHA aqui encerra o procedimento
+    aviso: bool = False               # erro aqui vira AVISO (não reprova): só leituras informativas
+    espera: str = "resposta"          # "resposta" | "reset" (R) | "movimento" (A)
+    mensagem: str = ""                # aviso ao operador enquanto o passo roda
+    graus: float | None = None        # ângulo correspondente ao alvo (passos de posição)
     status: str = PENDENTE
     obtido: str = ""
     detalhe: str = ""
     t_ms: float | None = None         # tempo até a resposta
 
+    def confere(self, n: float | None) -> bool:
+        if self.alvo is None:
+            return True
+        return n is not None and abs(n - self.alvo) < 0.5 * 10 ** -self.casas
+
 
 def reading_steps(grupo: str, with_version: bool) -> list[Step]:
     steps = []
     if with_version:
-        steps.append(Step("Ler versão do firmware", "V", "* <versão>", grupo, "firmware_v", critico=False))
+        steps.append(Step("Ler versão do firmware", "V", "* <versão>", grupo, "firmware_v",
+                          critico=False, aviso=True))
     for cmd, desc in INITIAL_QUERIES:
-        steps.append(Step(f"Ler {desc.lower()}", cmd, "* <valor>", grupo, cmd, critico=False))
+        steps.append(Step(f"Ler {desc.lower()}", cmd, "* <valor>", grupo, cmd, critico=False, aviso=True))
     return steps
 
 
+MSG_RESET = ("RESET EM ANDAMENTO (R): os eixos vão até os limites de curso e voltam. "
+             "Mantenha o curso livre e aguarde.")
+
+
 def production_steps(target: int = TARGET_RESET_SPEED) -> list[Step]:
-    """A sequência do procedimento PTC, depois da leitura inicial."""
+    """Procedimento de produção: leitura inicial, configuração de produção
+    (DF > DS > RPS > RTS > DS > R), posicionamento ±20° e checks."""
     t = str(target)
-    return reading_steps("inicial", with_version=True) + [
-        Step("Programar vel. reset do tilt", f"RTS{t}", "*"),
-        Step("Programar vel. reset do pan", f"RPS{t}", "*"),
-        Step("Conferir vel. reset do tilt", "RTS", t, chave="RTS_conf", alvo=target),
-        Step("Conferir vel. reset do pan", "RPS", t, chave="RPS_conf", alvo=target),
-        Step("Gravar no PTU (DS)", "DS", "*"),
-        Step("Religar a alimentação do PTU", "", "mensagem de partida terminada em *",
-             chave="firmware_partida"),
-        Step("Conferir vel. reset do tilt após religar", "RTS", t, "final", "RTS_final", alvo=target),
-        Step("Conferir vel. reset do pan após religar", "RPS", t, "final", "RPS_final", alvo=target),
+    steps = reading_steps("inicial", with_version=True) + [
+        Step("Restaurar configuração de fábrica (DF)", "DF"),
+        Step("Gravar no PTU (DS)", "DS"),
+        Step("Programar vel. reset do pan", f"RPS{t}"),
+        Step("Programar vel. reset do tilt", f"RTS{t}"),
+        Step("Gravar no PTU (DS)", "DS"),
+        Step("Reset (R)", "R", "fim do reset (*)", espera="reset", mensagem=MSG_RESET),
+        Step("Aguardar os eixos pararem (A)", "A", espera="movimento", mensagem=MSG_RESET),
     ]
-
-
-POWER_PROMPT = ("DS aceito. Aguarde alguns segundos, DESLIGUE a saída da fonte (OUTPUT OFF), "
-                "aguarde cerca de 10 s e LIGUE de novo (OUTPUT ON). "
-                "O programa espera a mensagem de partida do PTU.")
-
+    for deg in (TEST_ANGLE_DEG, -TEST_ANGLE_DEG):
+        c = counts_for(deg)
+        sig = f"{deg:+.0f}°"
+        msg = f"POSICIONANDO PAN E TILT EM {sig}. Mantenha o curso livre."
+        steps += [
+            Step(f"Posicionar pan em {sig}", f"PP{c}", grupo="posicao", critico=False, mensagem=msg),
+            Step(f"Posicionar tilt em {sig}", f"TP{c}", grupo="posicao", critico=False, mensagem=msg),
+            Step(f"Aguardar fim do movimento (A)", "A", grupo="posicao", critico=False,
+                 espera="movimento", mensagem=msg),
+            Step(f"Conferir posição do pan em {sig}", "PP", str(c), "posicao", f"pos_PP{sig}",
+                 alvo=c, critico=False, graus=deg),
+            Step(f"Conferir posição do tilt em {sig}", "TP", str(c), "posicao", f"pos_TP{sig}",
+                 alvo=c, critico=False, graus=deg),
+        ]
+    res = f"{NOMINAL_RES_ARCSEC:.{RES_DECIMALS}f}"
+    steps += [
+        Step("Resolução do pan (\"/contagem)", "PR", res, "check", "chk_PR",
+             alvo=NOMINAL_RES_ARCSEC, casas=RES_DECIMALS, critico=False),
+        Step("Resolução do tilt (\"/contagem)", "TR", res, "check", "chk_TR",
+             alvo=NOMINAL_RES_ARCSEC, casas=RES_DECIMALS, critico=False),
+    ]
+    steps += [Step(desc, cmd, str(v), "check", f"chk_{cmd}", alvo=v, critico=False)
+              for cmd, desc, v in LIMITS]
+    steps += [
+        Step("Velocidade de reset do pan", "RPS", t, "check", "chk_RPS", alvo=target, critico=False),
+        Step("Velocidade de reset do tilt", "RTS", t, "check", "chk_RTS", alvo=target, critico=False),
+    ]
+    return steps
 
 @dataclass
 class Sequencer:
@@ -107,21 +166,21 @@ class Sequencer:
     send: Callable[[str], bool]
     on_change: Callable[[], None] = lambda: None
     response_timeout_s: float = RESPONSE_TIMEOUT_S
-    power_timeout_s: float = POWER_TIMEOUT_S
+    reset_timeout_s: float = RESET_TIMEOUT_S
+    move_timeout_s: float = MOVE_TIMEOUT_S
     data: dict[str, str] = field(default_factory=dict)
     index: int = -1
-    state: str = "parado"             # parado | rodando | operador | fim
+    state: str = "parado"             # parado | rodando | fim
     verdict: str = ""                 # APROVADO | REPROVADO | INTERROMPIDO | CONCLUÍDO
     prompt: str = ""
     started: float = 0.0
     finished: float = 0.0
     _t0: float = 0.0
-    _banner: str = ""
 
     # ------------------------------------------------------------ controle
     @property
     def running(self) -> bool:
-        return self.state in ("rodando", "operador")
+        return self.state == "rodando"
 
     @property
     def current(self) -> Step | None:
@@ -144,10 +203,14 @@ class Sequencer:
         step = self.current
         if not self.running or step is None:
             return
-        limit = self.power_timeout_s if not step.comando else self.response_timeout_s
+        limit = {"reset": self.reset_timeout_s, "movimento": self.move_timeout_s}.get(
+            step.espera, self.response_timeout_s)
         if now - self._t0 > limit:
-            what = ("a mensagem de partida não chegou" if not step.comando
-                    else f"sem resposta em {self.response_timeout_s:g} s")
+            what = {"reset": f"o reset não terminou em {limit:g} s"
+                             + (" (o PTU aceitou o R com '*', mas não mandou o fim do reset '!T!T!P!P*')"
+                                if self.data.get("R_aceite") else ""),
+                    "movimento": f"o movimento não terminou em {limit:g} s"}.get(
+                step.espera, f"sem resposta em {limit:g} s")
             # sem resposta = comunicação perdida: não adianta seguir, nem num passo não crítico
             self._close(step, FALHA, "", what, now, abort=True)
 
@@ -155,31 +218,30 @@ class Sequencer:
         step = self.current
         if not self.running or step is None:
             return
-        if not step.comando:                         # religar: junta a mensagem de partida
-            self._banner += text + "\n"
-            if _BANNER_DONE.search(self._banner):
-                ver = find_version(self._banner)
-                self.data["firmware_partida"] = ver
-                self.data["partida"] = self._banner.strip()
-                self.prompt = ""
-                self._close(step, OK, f"v{ver}" if ver else "partida recebida", "", now)
-            return
         s = text.strip()
-        if not s or s[0] not in "*!" or _RESET_PROGRESS.match(s):
-            return                                   # eco, texto livre, andamento de um reset
+        if not s or s[0] not in "*!":
+            return                                   # eco, texto livre
+        if _RESET_PROGRESS.match(s):
+            # andamento de um reset: só encerra o passo do R, quando termina em '*'
+            if step.espera == "reset" and s.endswith("*"):
+                self._close(step, OK, s, "", now)
+            return
         if s.startswith("!"):
-            self._close(step, FALHA if step.critico else AVISO, s, "PTU respondeu com erro", now)
+            self._close(step, AVISO if step.aviso else FALHA, s, "PTU respondeu com erro", now)
+            return
+        if step.espera == "reset":
+            # '*' sozinho pode ser só o aceite do R, antes do movimento: o passo
+            # continua esperando a linha que fecha o reset ('!T!T!P!P*', fonte: driver)
+            self.data["R_aceite"] = s
             return
         value = s.lstrip("* ").strip()
         if step.chave:
             self.data[step.chave] = value
         if step.chave == "firmware_v":
             self.data["firmware_v_num"] = find_version(value)
-        if step.alvo is not None:
-            n = last_number(s)
-            if n is None or int(n) != step.alvo:
-                self._close(step, FALHA, value or s, f"esperado {step.alvo}", now)
-                return
+        if not step.confere(last_number(s)):
+            self._close(step, FALHA, value or s, f"esperado {step.esperado}", now)
+            return
         self._close(step, OK, value or "*", "", now)
 
     # ------------------------------------------------------------ interno
@@ -200,11 +262,7 @@ class Sequencer:
             return
         step.status = EXECUTANDO
         self._t0 = now
-        if not step.comando:
-            self.state, self.prompt, self._banner = "operador", POWER_PROMPT, ""
-            self.on_change()
-            return
-        self.state = "rodando"
+        self.state, self.prompt = "rodando", step.mensagem
         self.on_change()
         if not self.send(step.comando):
             self._close(step, FALHA, "", "não foi possível enviar (comunicação parada?)", now, abort=True)
@@ -221,14 +279,7 @@ class Sequencer:
             self.verdict = "REPROVADO" if fails or any(s.status == NAO_EXEC for s in self.steps) else "APROVADO"
         else:
             self.verdict = "COM FALHAS" if fails else "CONCLUÍDO"
-        self._check_firmware()
         self.on_change()
-
-    def _check_firmware(self) -> None:
-        a, b = self.data.get("firmware_v_num", ""), self.data.get("firmware_partida", "")
-        if a and b and a != b:
-            self.data["firmware_aviso"] = (f"versão lida com V (v{a}) diferente da mensagem de "
-                                           f"partida (v{b})")
 
     # ------------------------------------------------------------ resumo
     def failures(self) -> list[Step]:

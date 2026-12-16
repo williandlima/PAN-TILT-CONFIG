@@ -2,7 +2,6 @@
 (leitura inicial ao conectar), folhas de resultados e PDF."""
 
 import os
-import threading
 import time
 
 import pytest
@@ -18,6 +17,7 @@ def make_win(tmp_path, monkeypatch):
     from PySide6.QtWidgets import QApplication, QMessageBox
     QSettings.setDefaultFormat(QSettings.Format.IniFormat)
     QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, str(tmp_path / "ini"))
+    QSettings.setPath(QSettings.Format.NativeFormat, QSettings.Scope.UserScope, str(tmp_path / "ini"))
     import commbench.ptu.app as ptu_app
     monkeypatch.setattr(ptu_app, "ask", lambda *a, **k: QMessageBox.StandardButton.Yes)
     monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))
@@ -32,6 +32,8 @@ def make_win(tmp_path, monkeypatch):
         w = ptu_app.MainWindow()
         w._save_settings = lambda: None
         w.show()
+        if mode == ptu_app.ENG:
+            w.eng_unlocked = True                 # a senha tem teste próprio
         w.set_op_mode(mode)
         w.port.setEditText(fake.url)
         made.append((w, fake))
@@ -65,11 +67,7 @@ def run_production(w, fake):
     w.operador.setText("Teste")
     w.start_production()
     assert w.running and w.seq_kind == "producao"
-    # o ensaio para no passo de religar e pede ao operador
-    if pump(10, lambda: w.seq.state == "operador" or not w.running) and w.running:
-        assert w.prod_prompt.isVisible() and "DESLIGUE" in w.prod_prompt.text()
-        threading.Thread(target=fake.power_cycle, daemon=True).start()
-    assert pump(10, lambda: not w.running), [s.status for s in w.seq.steps]
+    assert pump(15, lambda: not w.running), [s.status for s in w.seq.steps]
     assert w.op_mode == PROD
     pump(0.2, lambda: False)                      # a folha abre no próximo ciclo
 
@@ -82,23 +80,34 @@ def test_production_runs_procedure_in_order_and_passes(make_win):
     assert w.prod_seq.verdict == "APROVADO"
     # ordem do documento: firmware e configuração atual ANTES de programar
     rx = fake.received
-    assert rx[0] == "V" and rx.index("RTS") < rx.index("RTS500")
-    assert rx[rx.index("RTS500"):] == ["RTS500", "RPS500", "RTS", "RPS", "DS", "RTS", "RPS"]
+    assert rx[0] == "V" and rx.index("RTS") < rx.index("DF")
+    assert rx[rx.index("DF"):] == ["DF", "DS", "RPS500", "RTS500", "DS", "R", "A",
+                                   "PP1689", "TP1689", "A", "PP", "TP", "PP-1689", "TP-1689", "A", "PP", "TP",
+                                   "PR", "TR", "PN", "PX", "TN", "TX", "RPS", "RTS"]
     assert fake.saved == {"RTS": 500, "RPS": 500}
     assert w.report_dlg is not None and w.report_dlg.isVisible()
-    assert "APROVADO" in w.report_dlg.html and "Nenhuma falha detectada" in w.report_dlg.html
-    assert "SN 1234" in w.report_dlg.html and "3.5.0" in w.report_dlg.html
+    html = w.report_dlg.html
+    assert "APROVADO" in html and "Nenhuma falha detectada" in html
+    assert "SN 1234" in html and "3.5.0" in html and "42.631579" in html
     assert not w.pending_ds                       # DS aceito
+    # barra de status: posição da última leitura (-20°); o fim do reset não desalinha
+    st = w.tracker.state
+    assert (st.pan_counts, st.tilt_counts) == (-1689, -1689)
 
 
-def test_production_failure_shows_on_sheet(make_win):
+@pytest.mark.parametrize("kw, expect", [
+    ({"limits": {"TN": -7600}}, "esperado -7599"),
+    ({"res": 46.285714}, "esperado 42.631579"),
+    ({"pos_error": 3}, "esperado 1689"),
+])
+def test_production_failure_shows_on_sheet(make_win, kw, expect):
     from commbench.ptu.app import PROD
-    fake = FakePtu(ds_saves=False)                # DS responde '*' mas não grava
+    fake = FakePtu(**kw)
     w = make_win(fake, PROD)
     run_production(w, fake)
     assert w.prod_seq.verdict == "REPROVADO"
     html = w.report_dlg.html
-    assert "REPROVADO" in html and "esperado 500" in html
+    assert "REPROVADO" in html and expect in html
     assert "Nenhuma falha detectada" not in html
     assert "REPROVADO" in w.prod_verdict.text()
 
@@ -109,9 +118,8 @@ def test_production_refused_command_stops_before_ds(make_win):
     w = make_win(fake, PROD)
     run_production(w, fake)
     assert w.prod_seq.verdict == "REPROVADO"
-    assert "DS" not in fake.received
+    assert fake.received.count("DS") == 1 and "R" not in fake.received   # parou antes do reset
     assert "NÃO EXECUTADO" in w.report_dlg.html
-    assert w.pending_ds                           # RTS500 foi aceito e não gravado: avisa ao fechar
 
 
 def test_production_requires_serial_but_not_operator(make_win):
@@ -155,7 +163,7 @@ def test_manual_commands_blocked_and_halt_cancels_run(make_win):
     w.halt(quiet=True)
     assert not w.running and w.seq.verdict == "INTERROMPIDO"
     assert pump(3, lambda: "H" in fake.received)
-    assert w.input.isEnabled()
+    assert not w.input.isEnabled()                # teclado continua fora no modo produção
 
 
 def test_engineering_reads_firmware_and_config_on_connect(make_win):
@@ -237,11 +245,11 @@ def test_close_cancelled_keeps_procedure_running(make_win):
 
 def test_lost_connection_ends_procedure_at_once(make_win):
     from commbench.ptu.app import PROD
-    fake = FakePtu()
+    fake = FakePtu(reset_s=30)
     w = make_win(fake, PROD)
     w.serie.setText("1")
     w.start_production()
-    assert pump(10, lambda: w.seq.state == "operador")   # passo de religar: espera até 180 s
+    assert pump(10, lambda: w.seq.current is not None and w.seq.current.comando == "R")  # reset: espera longa
     w.session.close()                                     # cabo USB arrancado
     assert pump(1, lambda: not w.running)
     assert w.prod_seq.verdict == "INTERROMPIDO"
@@ -270,3 +278,95 @@ def test_delayed_initial_reading_respects_mode_and_fkeys_blocked(make_win, monke
     monkeypatch.setattr(ptu_app, "ask_text", boom)
     rows = [i for i, s in enumerate(w.project.sequences) if "?" in s["sequence"]]
     assert rows and w.send_sequence(rows[0]) is False
+
+
+def test_production_has_no_keyboard_no_fkeys_no_ds_button(make_win):
+    from commbench.ptu.app import PROD
+    fake = FakePtu()
+    w = make_win(fake, PROD)
+    w.toggle_connection()
+    assert w.session.is_open and not w.running
+    assert not w.input.isEnabled() and not w.send_btn.isEnabled() and not w.ds_btn.isEnabled()
+    assert "desabilitado" in w.input.placeholderText()
+    w.input.setText("DS")
+    w._send_input()                               # nem por Enter
+    assert w.send_sequence(0) is False            # nem por F1
+    assert w.halt_btn.isEnabled()                 # PARAR continua valendo
+    pump(0.3, lambda: False)
+    assert fake.received == []
+
+
+def test_engineering_needs_password(make_win, monkeypatch):
+    import commbench.ptu.app as ptu_app
+    from commbench.ptu.app import ENG, PROD
+    w = make_win(FakePtu(), PROD)
+    answers = []
+    monkeypatch.setattr(ptu_app, "ask_password", lambda *a, **k: answers.pop(0))
+    answers.append(("errada", True))
+    w.set_op_mode(ENG)
+    assert w.op_mode == PROD and w.mode_btns[PROD].isChecked()
+    answers.append(("", False))                   # Cancelar
+    w.set_op_mode(ENG)
+    assert w.op_mode == PROD
+    # primeiro acesso com a senha inicial: obriga a definir outra antes de entrar
+    answers += [(ptu_app.DEFAULT_ENG_PASSWORD, True), ("", False)]     # cancelou a troca
+    w.set_op_mode(ENG)
+    assert w.op_mode == PROD
+    answers += [(ptu_app.DEFAULT_ENG_PASSWORD, True), (ptu_app.DEFAULT_ENG_PASSWORD, True)]
+    w.set_op_mode(ENG)                            # a nova não pode ser a inicial
+    assert w.op_mode == PROD
+    answers += [(ptu_app.DEFAULT_ENG_PASSWORD, True), ("prim1", True), ("prim1", True)]
+    w.set_op_mode(ENG)
+    assert w.op_mode == ENG and w.input.isEnabled() and w.has_own_password()
+    # trocar a senha: só dentro da engenharia, e vale para a próxima entrada
+    answers += [("nova123", True), ("nova123", True)]
+    assert w.change_eng_password()
+    w.set_op_mode(PROD)
+    answers.append((ptu_app.DEFAULT_ENG_PASSWORD, True))
+    w.set_op_mode(ENG)                            # voltou a pedir; a antiga não vale mais
+    assert w.op_mode == PROD
+    answers.append(("nova123", True))
+    w.set_op_mode(ENG)
+    assert w.op_mode == ENG and not answers
+    assert "nova123" not in str(w.settings.value("eng_senha"))   # só o hash fica guardado
+
+
+def test_program_always_opens_in_production(make_win):
+    from commbench.ptu.app import ENG, PROD, MainWindow
+    w = make_win(FakePtu(), ENG)
+    w.settings.setValue("op_mode", ENG)
+    w2 = MainWindow()
+    w2._save_settings = lambda: None
+    assert w2.op_mode == PROD and not w2.eng_unlocked
+    w2.dirty = False
+    w2.close()
+
+
+def test_password_hash_is_pbkdf2():
+    import hashlib
+    import commbench.ptu.app as ptu_app
+    assert ptu_app._pw_hash("abc", "00ff") == hashlib.pbkdf2_hmac(
+        "sha256", b"abc", b"00ff", ptu_app._PW_ITER).hex()
+    assert ptu_app._PW_ITER >= 100_000
+
+
+def test_production_locks_sequence_and_project_menus(make_win):
+    from commbench.ptu.app import ENG, PROD
+    w = make_win(FakePtu(), ENG)
+    assert all(a.isEnabled() for a in w.eng_actions)
+    w.set_op_mode(PROD)
+    assert w.eng_actions and not any(a.isEnabled() for a in w.eng_actions)
+    before = [dict(q) for q in w.project.sequences]
+    w.clear_sequences()                           # nem chamando direto (atalho)
+    w.new_project()
+    assert [dict(q) for q in w.project.sequences] == before
+
+
+def test_operator_docs_do_not_carry_the_default_password():
+    from pathlib import Path
+    import commbench.ptu.app as ptu_app
+    root = Path(__file__).resolve().parents[1]
+    for f in ("build/portable_ptu/LEIA-ME.txt", "README.md"):
+        text = (root / f).read_text(encoding="utf-8")
+        assert f"`{ptu_app.DEFAULT_ENG_PASSWORD}`" not in text
+        assert f"fabrica: {ptu_app.DEFAULT_ENG_PASSWORD}" not in text.lower()

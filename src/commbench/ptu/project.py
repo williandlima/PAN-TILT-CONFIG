@@ -14,24 +14,33 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from commbench.ptu.runner import TARGET_RESET_SPEED, TEST_ANGLE_DEG, counts_for
+
 FORMAT = "pan-tilt-config"
 VERSION = 2
 EXT = ".ptcfg"
 
-# F1–F5 = o procedimento PTC de velocidade de reset, na ordem do documento
-# (RTS500, RPS500, conferir RTS, conferir RPS, DS). Depois, o dia a dia.
-# '?' = valor digitado na hora do envio.
+# F1–F11 = a configuração de produção, na ordem do procedimento (DF › DS ›
+# RPS500 › RTS500 › DS › R, posicionamento ±20° e os checks), para fazer à mão
+# no modo engenharia. Depois, o dia a dia. '?' = valor digitado na hora do envio.
+_C = counts_for(TEST_ANGLE_DEG)
+_A = f"{TEST_ANGLE_DEG:.0f}°"
 PROCEDURE_SEQUENCES: list[dict[str, str]] = [
-    {"name": "Vel. reset tilt = 500", "sequence": "RTS500"},
-    {"name": "Vel. reset pan = 500", "sequence": "RPS500"},
-    {"name": "Conferir vel. reset tilt", "sequence": "RTS"},
-    {"name": "Conferir vel. reset pan", "sequence": "RPS"},
+    {"name": "Restaurar fábrica (DF)", "sequence": "DF"},
     {"name": "Gravar no PTU (DS)", "sequence": "DS"},
+    {"name": f"Vel. reset pan = {TARGET_RESET_SPEED}", "sequence": f"RPS{TARGET_RESET_SPEED}"},
+    {"name": f"Vel. reset tilt = {TARGET_RESET_SPEED}", "sequence": f"RTS{TARGET_RESET_SPEED}"},
+    {"name": "Gravar no PTU (DS)", "sequence": "DS"},
+    {"name": "Reset (R)", "sequence": "R"},
+    {"name": f"Posicionar pan e tilt em +{_A}", "sequence": f"PP{_C} TP{_C}"},
+    {"name": f"Posicionar pan e tilt em −{_A}", "sequence": f"PP-{_C} TP-{_C}"},
+    {"name": "Ler posição", "sequence": "PP TP"},
+    {"name": "Checks: resolução e limites", "sequence": "PR TR PN PX TN TX"},
+    {"name": "Conferir vel. reset", "sequence": "RPS RTS"},
 ]
 
 DEFAULT_SEQUENCES: list[dict[str, str]] = PROCEDURE_SEQUENCES + [
     {"name": "Versão do firmware", "sequence": "V"},
-    {"name": "Ler posição", "sequence": "PP TP"},
     {"name": "Mover pan (contagens)", "sequence": "PP?"},
     {"name": "Mover tilt (contagens)", "sequence": "TP?"},
     {"name": "Ir para zero", "sequence": "PP0 TP0"},
@@ -41,13 +50,10 @@ DEFAULT_SEQUENCES: list[dict[str, str]] = PROCEDURE_SEQUENCES + [
     {"name": "Ler velocidade", "sequence": "PS TS"},
     {"name": "Velocidade pan", "sequence": "PS?"},
     {"name": "Velocidade tilt", "sequence": "TS?"},
-    {"name": "Ler limites", "sequence": "PN PX TN TX"},
     {"name": "Limites usuário pan (mín máx)", "sequence": "PNU? PXU?"},
     {"name": "Limites usuário tilt (mín máx)", "sequence": "TNU? TXU?"},
     {"name": "Usar limites de usuário", "sequence": "LU"},
     {"name": "Usar limites de fábrica", "sequence": "LE"},
-    {"name": "Resolução (\"/contagem)", "sequence": "PR TR"},
-    {"name": "Reset", "sequence": "R"},
 ]
 
 # Ordem de envio da 0.2 (limites de velocidade antes da velocidade, valores

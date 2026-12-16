@@ -76,8 +76,8 @@ def test_confirmation_only_for_lasting_commands():
 
 def test_defaults_start_with_reference_procedure():
     seqs = [s["sequence"] for s in DEFAULT_SEQUENCES]
-    # F1–F5 na ordem do procedimento PTC; o dia a dia vem depois
-    assert seqs[:5] == ["RTS500", "RPS500", "RTS", "RPS", "DS"]
+    # F1… na ordem da configuração de produção; o dia a dia vem depois
+    assert seqs[:8] == ["DF", "DS", "RPS500", "RTS500", "DS", "R", "PP1689 TP1689", "PP-1689 TP-1689"]
     # pedido do usuário: o nome mostra só o que o comando faz, sem "PTC" na frente
     assert not any(s["name"].startswith("PTC") for s in DEFAULT_SEQUENCES)
     for needed in ("RPS?", "RTS?", "PP TP", "H"):
@@ -177,8 +177,9 @@ def test_command_list_has_only_sourced_commands_and_no_duplicates():
         assert c.exemplo.split()[0].isascii(), c
     # pedido do operador: na Ajuda, só os oficiais — nada sem confirmação
     tokens = {t.strip() for c in COMANDOS for t in c.comando.split("/")}
-    for sem_fonte in ("PA", "PL", "PB", "PM", "PH", "WP", "DR", "DF", "V", "HP", "RE", "RQ"):
+    # (DF entrou com a configuração de produção, informada pela engenharia do produto)
+    for sem_fonte in ("PA", "PL", "PB", "PM", "PH", "WP", "DR", "V", "HP", "RE", "RQ"):
         assert sem_fonte not in tokens, sem_fonte
     # o que o procedimento PTC usa está na lista
-    for needed in ("RPS / RTS", "DS", "R", "H", "PP / TP"):
+    for needed in ("RPS / RTS", "DS", "DF", "R", "A", "H", "PP / TP", "PR / TR", "PN / TN", "PX / TX"):
         assert needed in nomes

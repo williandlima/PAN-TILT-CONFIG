@@ -12,7 +12,6 @@ f2_gerenciador.png (tela do Windows, tirada do PDF original) é copiada à parte
 """
 import sys
 import tempfile
-import threading
 import time
 from pathlib import Path
 
@@ -23,6 +22,7 @@ OUT = Path(sys.argv[1])
 OUT.mkdir(parents=True, exist_ok=True)
 QSettings.setDefaultFormat(QSettings.Format.IniFormat)
 QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, tempfile.mkdtemp())
+QSettings.setPath(QSettings.Format.NativeFormat, QSettings.Scope.UserScope, tempfile.mkdtemp())
 
 import commbench.ptu.app as A  # noqa: E402
 from commbench.gui import theme  # noqa: E402
@@ -45,6 +45,26 @@ def _ask(parent, title, text, buttons=A._YES_NO):
 
 
 A.ask = _ask
+
+
+def _ask_password(parent, title, label):
+    """Mostra o diálogo de senha (figura) e responde a senha de fábrica."""
+    from PySide6.QtWidgets import QInputDialog, QLineEdit
+    dlg = QInputDialog(parent)
+    dlg.setWindowTitle(title)
+    dlg.setLabelText(label)
+    dlg.setTextEchoMode(QLineEdit.EchoMode.Password)
+    dlg.setOkButtonText("OK")
+    dlg.setCancelButtonText("Cancelar")
+    dlg.setTextValue("••••••••••")
+    dlg.show()
+    pump(0.3)
+    dlg.grab().save(str(OUT / "f12_senha.png"))
+    dlg.close()
+    return A.DEFAULT_ENG_PASSWORD, True
+
+
+A.ask_password = _ask_password
 
 
 def pump(s, until=lambda: False):
@@ -103,7 +123,7 @@ def close(w, f, d=None):
 
 
 # ---------------------------------------------------- produção, APROVADO
-f = FakePtu()
+f = FakePtu(reset_s=3)
 w = window(f, A.PROD)
 w.port.setEditText("COM10")
 pump(0.3)
@@ -116,11 +136,10 @@ w.port.setEditText(f.url)
 _shot_next_question.append("f6_confirma.png")
 w.start_production()
 fake_port(w)
-pump(15, lambda: w.seq.state == "operador")
-pump(0.3)
-w.grab().save(str(OUT / "f7_religar.png"))
-threading.Thread(target=f.power_cycle, daemon=True).start()
-pump(15, lambda: not w.running)
+pump(15, lambda: w.seq.current is not None and w.seq.current.comando == "R")
+pump(1.0)
+w.grab().save(str(OUT / "f7_reset.png"))                         # reset em andamento
+pump(30, lambda: not w.running)
 pump(0.5)
 d = w.report_dlg
 d.hide()
@@ -132,22 +151,20 @@ pump(0.4)
 d.grab().save(str(OUT / "f9_folha.png"))
 close(w, f, d)
 
-# ---------------------------------------------------- produção, REPROVADO (DS não grava)
-f = FakePtu(ds_saves=False)
+# ---------------------------------------------------- produção, REPROVADO (limite TN fora)
+f = FakePtu(limits={"TN": -7600})
 w = window(f, A.PROD)
 fill(w)
 w.start_production()
 fake_port(w)
-pump(15, lambda: w.seq.state == "operador")
-threading.Thread(target=f.power_cycle, daemon=True).start()
-pump(15, lambda: not w.running)
+pump(30, lambda: not w.running)
 pump(0.5)
 d = w.report_dlg
 d.resize(900, 1100)
 pump(0.4)
 img = d.grab()                                                    # só o topo: veredito, falhas, etapas
 k = img.devicePixelRatio()
-img.copy(0, 0, img.width(), int(680 * k)).save(str(OUT / "f10_reprovado.png"))
+img.copy(0, 0, img.width(), int(760 * k)).save(str(OUT / "f10_reprovado.png"))
 close(w, f, d)
 
 # ---------------------------------------------------- engenharia

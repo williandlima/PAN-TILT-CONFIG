@@ -80,3 +80,23 @@ def test_stale_pending_expires():
     time.sleep(0.08)
     assert tr.received("* 5") is None
     assert last_number("* Current Pan position is -12.5") == -12.5
+
+
+def test_reset_progress_answers_only_r_and_keeps_pairing():
+    # bug: o fim do reset era descartado antes do tracker; o R ficava pendente
+    # e cada resposta seguinte casava com o comando anterior
+    tr = ResponseTracker()
+    tr.sent("R")
+    assert tr.received("!T!T") is None                  # andamento: não responde nada
+    assert tr.received("!P!P*") == "R"                  # linha final responde ao R
+    tr.sent("PP TP")
+    assert tr.received("* Current Pan position is -1689") == "PP"
+    assert tr.received("* Current Tilt position is 1689") == "TP"
+    assert tr.state.pan_counts == -1689 and tr.state.tilt_counts == 1689
+
+
+def test_stray_reset_end_without_r_is_ignored():
+    tr = ResponseTracker()
+    tr.sent("PP")
+    assert tr.received("!T!T!P!P*") is None             # reset de ligar o PTU, sem R pendente
+    assert tr.received("* 12") == "PP"

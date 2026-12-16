@@ -1,4 +1,4 @@
-PAN-TILT CONFIG 0.5.2 - versao PORTATIL para Windows 10/11 (64 bits)
+PAN-TILT CONFIG 0.6.0 - versao PORTATIL para Windows 10/11 (64 bits)
 Configuracao e comando do pan-tilt FLIR PTU-D300E por comandos ASCII
 ====================================================================
 
@@ -8,35 +8,40 @@ Nao precisa instalar nada.
 3. Clique duas vezes em "PAN-TILT CONFIG.bat"
 4. Opcional: "Criar atalho na Area de Trabalho.bat" (atalho com a logo).
 
-COMO O DOCKLIGHT
-  1. Porta = COM do conversor RS-485 (ex.: COM10). 9600, 8-N-1, sem fluxo.
-  2. "Iniciar comunicacao".
-  3. Digite o comando no campo Teclado e tecle Enter (vai com <CR><LF>).
-     Ex.: RTS500 Enter, RPS500 Enter, RTS Enter, RPS Enter.
-     O PTU devolve o eco do comando e a resposta: * = OK, ! = erro.
-  4. "GRAVAR NO PTU (DS)" grava TODOS os parametros em vigor.
-     Depois do *, espere alguns segundos antes de desligar o PTU.
-
 DOIS MODOS (botoes ENGENHARIA / PRODUCAO no alto, ou menu Modo)
+  O programa sempre abre no modo PRODUCAO.
   A esquerda, em DADOS DO PAN-TILT: Modelo/PN e N de serie (obrigatorio no modo
   producao). Em RESPONSAVEL (opcional): Operador e IF.
   Data e hora entram sozinhas na folha de resultados.
-  ENGENHARIA: ao Iniciar comunicacao o programa le primeiro a versao do
-    firmware e a configuracao atual (RTS, RPS, PS, TS, PU, TU, limites, PR, TR).
-    Depois e livre: teclado e sequencias editaveis, como antes.
-    "Folha de engenharia" le a configuracao final e mostra a folha tecnica:
-    inicio x final, cada comando com a resposta e o tempo, erros e DS pendente.
-  PRODUCAO: procedimento de configuracao e teste. "Iniciar procedimento" faz
-  tudo sozinho, na ordem do documento:
-    le firmware e configuracao atual -> RTS500 -> RPS500 -> confere -> DS ->
-    pede para DESLIGAR e RELIGAR a fonte (faixa laranja) -> confere de novo.
-    No fim abre a folha com APROVADO / REPROVADO e cada falha encontrada.
+
+  PRODUCAO: procedimento de configuracao e teste. Teclado, F1..F12 e o botao
+  "GRAVAR NO PTU (DS)" ficam desabilitados; Esc / PARAR continua valendo.
+  1. Porta = COM do conversor RS-485 (ex.: COM10). 9600, 8-N-1, sem fluxo.
+  2. Preencha o N de serie e clique em "Iniciar procedimento" > Sim.
+  3. O programa faz tudo sozinho:
+     le firmware e configuracao atual ->
+     DF -> DS -> RPS500 -> RTS500 -> DS -> R (reset: os eixos vao aos limites) ->
+     posiciona pan e tilt em +20 graus e confere -> em -20 graus e confere ->
+     confere resolucao (PR e TR = 42.631579), limites (PN -14186, PX 14186,
+     TN -7599, TX 2533) e velocidade de reset (RPS e RTS = 500).
+  4. Abre a folha com APROVADO / REPROVADO; as verificacoes principais vem
+     primeiro e cada falha aparece em vermelho. "Salvar PDF...".
+
+  ENGENHARIA: pede SENHA (fornecida pela engenharia, nao pela producao).
+    No primeiro acesso o programa obriga a definir uma senha nova.
+    Troque depois em Modo > "Alterar senha da engenharia..." (estando na engenharia).
+    Ao Iniciar comunicacao le a versao do firmware e a configuracao atual.
+    Depois e livre: teclado (comando + Enter, vai com <CR><LF>) e sequencias.
+    "GRAVAR NO PTU (DS)" grava TODOS os parametros em vigor.
+    "Folha de engenharia": inicio x final, cada comando com a resposta e o
+    tempo, erros e DS pendente.
   As duas folhas: visualizar na tela ou "Salvar PDF..." (Arquivo > Folha de
   resultados, Ctrl+R). PDFs vao por padrao para Documentos\PAN-TILT CONFIG.
-  Durante o procedimento o teclado fica travado; Esc / PARAR o interrompe.
 
-SEQUENCIAS DE ENVIO (esquerda)
-  F1 a F5 = o procedimento PTC, na ordem: RTS500, RPS500, RTS, RPS, DS.
+SEQUENCIAS DE ENVIO (modo engenharia, a esquerda)
+  F1 a F11 = a configuracao de producao feita a mao, na ordem:
+  DF, DS, RPS500, RTS500, DS, R, +20 graus, -20 graus, ler posicao,
+  checks (PR TR PN PX TN TX), conferir RPS RTS.
   > ou F1..F12 envia. Duplo clique edita. + Nova sequencia / Excluir / setas.
   "Limpar todas" esvazia a lista; "Restaurar padrao" traz a lista de volta.
   Um ? na sequencia e um valor digitado na hora: RPS? -> pergunta o valor.

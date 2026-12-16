@@ -9,8 +9,9 @@ import html
 from datetime import datetime
 
 from commbench.ptu.dpcl import Exchange
-from commbench.ptu.runner import (AVISO, FALHA, INITIAL_QUERIES, NAO_EXEC, OK, TARGET_RESET_SPEED,
-                                  Sequencer)
+from commbench.ptu.dpcl import last_number
+from commbench.ptu.runner import (AVISO, FALHA, INITIAL_QUERIES, NAO_EXEC, OK, TEST_ANGLE_DEG,
+                                  Sequencer, degrees_for)
 
 COR = {OK: "#1E7B34", FALHA: "#C62828", AVISO: "#B26A00", NAO_EXEC: "#666666"}
 FUNDO = {OK: "#E3F2E6", FALHA: "#FDE3E3", AVISO: "#FFF1D6", NAO_EXEC: "#EEEEEE"}
@@ -75,7 +76,7 @@ def _failures(items: list[str]) -> str:
 
 
 def _step_fail(s) -> str:
-    what = f"<b>{_e(s.titulo)}</b> (<code>{_e(s.comando or 'operador')}</code>): {_e(s.status)}"
+    what = f"<b>{_e(s.titulo)}</b> (<code>{_e(s.comando)}</code>): {_e(s.status)}"
     detail = ", ".join(x for x in (f"obtido: {s.obtido}" if s.obtido else "", s.detalhe) if x)
     return what + (f" — {_e(detail)}" if detail else "")
 
@@ -87,10 +88,6 @@ def _firmware(seq: Sequencer | None) -> str:
     parts = []
     if d.get("firmware_v"):
         parts.append(f"V: {_e(d['firmware_v'])}")
-    if d.get("firmware_partida"):
-        parts.append(f"mensagem de partida: v{_e(d['firmware_partida'])}")
-    if d.get("firmware_aviso"):
-        parts.append(f'<b style="color:#B26A00">{_e(d["firmware_aviso"])}</b>')
     return " · ".join(parts) or "não lida"
 
 
@@ -122,29 +119,61 @@ def _signatures() -> str:
 
 
 # =================================================================== produção
+def _row(s, cells: list[str]) -> str:
+    return "<tr>" + "".join(f"<td>{c}</td>" for c in cells) + _status(s.status) + "</tr>"
+
+
+def _got(s) -> str:
+    return _e(s.obtido or s.detalhe or "—")
+
+
+def _pos_got(s) -> str:
+    # só uma resposta '*' (obtido sem o '!') vira posição; erro aparece como veio
+    n = (last_number(s.obtido)
+         if s.obtido and not s.obtido.lstrip().startswith("!") and s.status != NAO_EXEC else None)
+    if n is None:
+        return _got(s)
+    return f"{n:.0f} contagens = {degrees_for(n):+.3f}°".replace(".", ",")
+
+
 def production_sheet(seq: Sequencer, meta: dict) -> str:
-    """Folha do modo produção: o procedimento de configuração e teste passou ou não, e onde falhou."""
-    ensaio = [s for s in seq.steps if s.grupo != "inicial"]
-    rows = []
-    for i, s in enumerate(ensaio, 1):
-        rows.append(f"<tr><td align=\"center\">{i}</td><td>{_e(s.titulo)}</td>"
-                    f"<td><code>{_e(s.comando or '(operador)')}</code></td>"
-                    f"<td>{_e(s.esperado)}</td><td>{_e(s.obtido or s.detalhe)}</td>{_status(s.status)}</tr>")
+    """Folha do modo produção. Primeiro o que decide: veredito, checks de
+    resolução, limites e velocidade de reset e o posicionamento ±20°; depois a
+    configuração aplicada e o que foi lido no início."""
+    checks = [s for s in seq.steps if s.grupo == "check"]
+    pos = [s for s in seq.steps if s.grupo == "posicao" and s.alvo is not None]
+    conf = [s for s in seq.steps if s.grupo == "config"]
+    moves = [s for s in seq.steps if s.grupo == "posicao" and s.alvo is None]
+    graded = checks + pos
+    ok = sum(1 for s in graded if s.status == OK)
+    sub = (f"{ok} de {len(graded)} verificações aprovadas — configuração de produção "
+           f"{'aplicada' if conf and all(s.status == OK for s in conf) else 'NÃO concluída'}")
+
+    crows = [_row(s, [_e(s.titulo), f"<code>{_e(s.comando)}</code>", f"<b>{_e(s.esperado)}</b>", _got(s)])
+             for s in checks]
+    prows = []
+    for s in pos:
+        alvo = f"{s.graus:+.0f}° = {int(s.alvo)} contagens" if s.graus is not None else _e(s.esperado)
+        prows.append(_row(s, ["Pan" if s.comando == "PP" else "Tilt", f"<code>{_e(s.comando)}</code>",
+                              f"<b>{_e(alvo)}</b>", _pos_got(s)]))
+    arows = [_row(s, [str(i), _e(s.titulo), f"<code>{_e(s.comando)}</code>", _got(s)])
+             for i, s in enumerate(conf + moves, 1)]
     initial = [s for s in seq.steps if s.grupo == "inicial" and s.comando != "V"]
     irows = [f"<tr><td>{_e(NOMES.get(s.comando, s.titulo))}</td><td><code>{_e(s.comando)}</code></td>"
-             f"<td>{_e(s.obtido or s.detalhe)}</td>{_status(s.status)}</tr>" for s in initial]
-    ok = sum(1 for s in ensaio if s.status == OK)
-    sub = (f"{ok} de {len(ensaio)} etapas aprovadas — velocidade de reset RTS/RPS = "
-           f"{meta.get('alvo', TARGET_RESET_SPEED)}, gravada com DS")
+             f"<td>{_got(s)}</td>{_status(s.status)}</tr>" for s in initial]
     return (_HEAD + _title("Folha de resultados — CONFIGURAÇÃO E TESTE", meta.get("app", ""), meta.get("version", ""))
             + _verdict(seq.verdict, sub)
             + _kv(_ident(meta, "inicio", "fim") + [
                    ("Porta", _e(meta.get("porta", "—"))),
                    ("Firmware", _firmware(seq))])
             + _failures([_step_fail(s) for s in seq.failures()])
-            + "<h3>Etapas do procedimento de configuração e teste (PTC)</h3>"
-            + _table(["#", "Etapa", "Comando", "Esperado", "Obtido", "Resultado"], rows, [4, 26, 14, 16, 26, 14])
-            + "<h3>Configuração encontrada no início</h3>"
+            + "<h3>1. Verificações principais (configuração de produção)</h3>"
+            + _table(["Item", "Comando", "Exigido", "Obtido", "Resultado"], crows, [34, 10, 16, 26, 14])
+            + f"<h3>2. Posicionamento em +{TEST_ANGLE_DEG:.0f}° e −{TEST_ANGLE_DEG:.0f}° (pan e tilt)</h3>"
+            + _table(["Eixo", "Comando", "Alvo", "Posição lida", "Resultado"], prows, [10, 10, 30, 36, 14])
+            + "<h3>3. Configuração de produção aplicada (DF › DS › RPS › RTS › DS › R) e movimentos</h3>"
+            + _table(["#", "Etapa", "Comando", "Resposta", "Resultado"], arows, [5, 37, 14, 30, 14])
+            + "<h3>4. Configuração encontrada no início (antes do DF)</h3>"
             + _table(["Parâmetro", "Comando", "Valor lido", "Leitura"], irows, [38, 14, 32, 16])
             + _signatures() + "</body></html>")
 

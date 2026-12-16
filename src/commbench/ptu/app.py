@@ -9,9 +9,12 @@ Opera como o Docklight no procedimento de referência (PTC RPS/RTS, rev 01):
              GRAVAR (DS) e PARAR (H)
 """
 
+import hashlib
+import hmac
 import html
 import json
 import os
+import secrets
 import sys
 import time
 from datetime import datetime
@@ -41,12 +44,13 @@ from commbench.ptu.dpcl import ResponseTracker
 from commbench.ptu.commands import COMANDOS, FONTES, first_token
 from commbench.ptu.project import DEFAULT_SEQUENCES, EXT, Project
 from commbench.ptu.report import engineering_sheet, production_sheet
-from commbench.ptu.runner import (AVISO, EXECUTANDO, FALHA, NAO_EXEC, OK, RESPONSE_TIMEOUT_S, TARGET_RESET_SPEED,
+from commbench.ptu.runner import (AVISO, EXECUTANDO, FALHA, NAO_EXEC, OK,
+                                  RESPONSE_TIMEOUT_S, TARGET_RESET_SPEED, TEST_ANGLE_DEG,
                                   Sequencer, production_steps, reading_steps)
 from commbench.transports.serial_t import SerialConfig, SerialTransport, list_serial_ports
 
 APP_NAME = "PAN-TILT CONFIG"
-APP_VERSION = "0.5.2"
+APP_VERSION = "0.6.0"
 BAUDS = ["9600", "19200", "38400", "57600", "115200"]
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
 FILE_FILTER = f"Projeto PAN-TILT CONFIG (*{EXT});;Todos os arquivos (*)"
@@ -77,6 +81,30 @@ def question_box(parent, title: str, text: str, buttons=_YES_NO) -> QMessageBox:
 def ask(parent, title: str, text: str, buttons=_YES_NO) -> QMessageBox.StandardButton:
     """Pergunta com botões em português. Devolve o botão escolhido."""
     return QMessageBox.StandardButton(question_box(parent, title, text, buttons).exec())
+
+
+# Senha do modo engenharia. Fica nas configurações do usuário do Windows, só o
+# hash PBKDF2 com sal. Impede o uso por engano na produção; não é proteção contra
+# quem tem acesso de administrador ao PC.
+# A senha inicial só serve para o PRIMEIRO acesso: o programa obriga a trocá-la
+# na hora. Ela não aparece nos documentos que vão para a produção.
+DEFAULT_ENG_PASSWORD = "engenharia"
+_PW_ITER = 200_000
+
+
+def _pw_hash(pw: str, salt: str) -> str:
+    return hashlib.pbkdf2_hmac("sha256", pw.encode("utf-8"), salt.encode("ascii"), _PW_ITER).hex()
+
+
+def ask_password(parent, title: str, label: str) -> tuple[str, bool]:
+    dlg = QInputDialog(parent)
+    dlg.setWindowTitle(title)
+    dlg.setLabelText(label)
+    dlg.setTextEchoMode(QLineEdit.EchoMode.Password)
+    dlg.setOkButtonText("OK")
+    dlg.setCancelButtonText("Cancelar")
+    ok = dlg.exec() == QDialog.DialogCode.Accepted
+    return dlg.textValue(), ok
 
 
 def ask_text(parent, title: str, label: str) -> tuple[str, bool]:
@@ -290,7 +318,8 @@ class MainWindow(QMainWindow):
         # Algum parâmetro mudou no PTU ('*' a um comando de configuração) e o DS
         # ainda não foi aceito: sem DS, o valor se perde ao desligar o PTU.
         self.pending_ds = False
-        self.op_mode = ENG
+        self.op_mode = PROD
+        self.eng_unlocked = False
         self.seq: Sequencer | None = None          # ensaio automático em andamento (ou o último)
         self.seq_kind = ""                         # "inicial" | "final" | "producao"
         self.eng_initial: Sequencer | None = None  # leitura inicial do modo engenharia
@@ -356,6 +385,7 @@ class MainWindow(QMainWindow):
     # ================================================================ construção
     def _menu(self) -> None:
         m = self.menuBar().addMenu("&Arquivo")
+        self.eng_actions = []                      # só no modo engenharia (mexem nas sequências)
         for text, key, fn in (("Novo projeto", "Ctrl+N", self.new_project),
                               ("Abrir projeto…", "Ctrl+O", self.open_project),
                               ("Salvar projeto", "Ctrl+S", self.save_project),
@@ -363,6 +393,7 @@ class MainWindow(QMainWindow):
             a = m.addAction(text)
             a.setShortcut(QKeySequence(key))
             a.triggered.connect(lambda _=False, f=fn: f())
+            self.eng_actions.append(a)
         m.addSeparator()
         a = m.addAction("Folha de resultados…")
         a.setShortcut(QKeySequence("Ctrl+R"))
@@ -376,11 +407,16 @@ class MainWindow(QMainWindow):
             a.setShortcut(QKeySequence(key))
             a.triggered.connect(lambda _=False, n=name: self.set_op_mode(n))
             self.mode_actions[name] = a
+        md.addSeparator()
+        self.pw_action = md.addAction("Alterar senha da engenharia…")
+        self.pw_action.triggered.connect(lambda: self.change_eng_password())
         sq = self.menuBar().addMenu("&Sequências")
+        self.seq_menu = sq
         sq.addAction("Nova sequência…").triggered.connect(lambda: self.add_sequence())
         sq.addAction("Limpar todas as sequências…").triggered.connect(lambda: self.clear_sequences())
         sq.addAction("Restaurar lista padrão (procedimento PTC)…").triggered.connect(
             lambda: self.restore_default_sequences())
+        self.eng_actions += sq.actions()
         h = self.menuBar().addMenu("A&juda")
         a = h.addAction("Comandos ASCII do PTU-D300E…")
         a.setShortcut(QKeySequence("Ctrl+H"))
@@ -496,9 +532,10 @@ class MainWindow(QMainWindow):
         panel = Panel()
         lay = panel.body
         lay.addWidget(section_title("Procedimento de configuração e teste"))
-        info = QLabel(f"Automático, na ordem do documento: lê firmware e configuração atual, "
-                      f"programa RTS/RPS = {TARGET_RESET_SPEED}, confere, grava com DS, pede para "
-                      f"religar o PTU e confere de novo.")
+        info = QLabel(f"Automático: lê firmware e configuração atual, aplica a configuração de "
+                      f"produção (DF › DS › RPS{TARGET_RESET_SPEED} › RTS{TARGET_RESET_SPEED} › DS › R), "
+                      f"posiciona em ±{TEST_ANGLE_DEG:.0f}° e confere resolução, limites e "
+                      f"velocidade de reset.")
         info.setWordWrap(True)
         info.setStyleSheet(f"color:{theme.MUTED}")
         lay.addWidget(info)
@@ -607,10 +644,10 @@ class MainWindow(QMainWindow):
         self.input.setPlaceholderText("Digite o comando (ex.: RPS) e tecle Enter — vai com <CR><LF>")
         self.input.returnPressed.connect(self._send_input)
         kb.addWidget(self.input, 1)
-        send = QPushButton("Enviar")
-        send.setObjectName("Primary")
-        send.clicked.connect(self._send_input)
-        kb.addWidget(send)
+        self.send_btn = QPushButton("Enviar")
+        self.send_btn.setObjectName("Primary")
+        self.send_btn.clicked.connect(self._send_input)
+        kb.addWidget(self.send_btn)
         lay.addLayout(kb)
         return panel
 
@@ -686,6 +723,8 @@ class MainWindow(QMainWindow):
         return True
 
     def _send_input(self) -> None:
+        if self.op_mode != ENG:                      # teclado só no modo engenharia
+            return
         text = self.input.text().strip()
         if text and self.send_text(text):
             self.input.push(text)
@@ -712,6 +751,8 @@ class MainWindow(QMainWindow):
         if self.running:
             QMessageBox.information(self, APP_NAME, "Aguarde o fim do procedimento automático.")
             return False
+        if self.op_mode != ENG:                      # F1…F12: só no modo engenharia
+            return False
         seq = self.project.sequences[row]
         text = seq["sequence"]
         n = count_params(text)
@@ -733,6 +774,8 @@ class MainWindow(QMainWindow):
         return rows[0].row() if rows else -1
 
     def add_sequence(self) -> None:
+        if self.op_mode != ENG:                      # produção: lista e projeto travados
+            return
         dlg = SequenceDialog(parent=self)
         if dlg.exec():
             self.project.sequences.append(dlg.values())
@@ -758,6 +801,8 @@ class MainWindow(QMainWindow):
             self._changed(min(row, len(self.project.sequences) - 1))
 
     def clear_sequences(self) -> None:
+        if self.op_mode != ENG:                      # produção: lista e projeto travados
+            return
         if not self.project.sequences:
             return
         if ask(self, APP_NAME, f"Apagar as {len(self.project.sequences)} sequências da lista?\n\n"
@@ -767,6 +812,8 @@ class MainWindow(QMainWindow):
             self._changed()
 
     def restore_default_sequences(self) -> None:
+        if self.op_mode != ENG:                      # produção: lista e projeto travados
+            return
         if ask(self, APP_NAME, "Trocar a lista atual pela lista padrão "
                "(procedimento PTC em F1–F5 e comandos do dia a dia)?") == QMessageBox.StandardButton.Yes:
             self.project.sequences = [dict(s) for s in DEFAULT_SEQUENCES]
@@ -815,6 +862,8 @@ class MainWindow(QMainWindow):
         return d
 
     def new_project(self) -> None:
+        if self.op_mode != ENG:                      # produção: lista e projeto travados
+            return
         if self._confirm_discard():
             self.project = Project()
             self.path = None
@@ -823,6 +872,10 @@ class MainWindow(QMainWindow):
             self._refresh_title()
 
     def open_project(self, path: str | None = None) -> None:
+        if self.op_mode != ENG:                      # produção: lista e projeto travados
+            if path:
+                QMessageBox.information(self, APP_NAME, "Projetos só abrem no modo engenharia.")
+            return
         if not self._confirm_discard():
             return
         if not path:
@@ -953,10 +1006,11 @@ class MainWindow(QMainWindow):
             except OSError as exc:
                 self._log_failed(exc)
         if d == "RX" and self.running:
-            # antes do filtro de reset: no passo de religar, o ensaio espera a mensagem
-            # de partida inteira, até o '*' final de "Initializing...!T!T!P!P*"
+            # antes do filtro de reset: no passo do R, o procedimento espera o
+            # andamento do reset até o '*' final de "!T!T!P!P*"
             self.seq.on_line(data.decode("ascii", "replace"), time.monotonic())  # type: ignore[union-attr]
-        if d == "RX" and not is_reset_progress(data):
+        if d == "RX":
+            # o tracker trata o andamento do reset: só a linha final ('...*') responde ao R
             text = data.decode("ascii", "replace")
             cmd = self.tracker.received(text)
             if cmd and text.lstrip().startswith("*"):
@@ -1004,7 +1058,7 @@ class MainWindow(QMainWindow):
                     self._update_state()
         self._flush_rx()
         if self.running and not self.session.is_open:
-            self.cancel_run("comunicação perdida")   # não espera o tempo-limite (até 180 s no religar)
+            self.cancel_run("comunicação perdida")   # não espera o tempo-limite (até 120 s no reset)
         if self.running:
             self.seq.poll(time.monotonic())  # type: ignore[union-attr]
         self.tracker.expire()
@@ -1023,10 +1077,63 @@ class MainWindow(QMainWindow):
     def running(self) -> bool:
         return self.seq is not None and self.seq.running
 
+    def check_eng_password(self, pw: str) -> bool:
+        stored = str(self.settings.value("eng_senha", "") or "")
+        if "$" not in stored:
+            return hmac.compare_digest(pw, DEFAULT_ENG_PASSWORD)
+        salt, digest = stored.split("$", 1)
+        return hmac.compare_digest(_pw_hash(pw, salt), digest)
+
+    def set_eng_password(self, pw: str) -> None:
+        salt = secrets.token_hex(8)
+        self.settings.setValue("eng_senha", f"{salt}${_pw_hash(pw, salt)}")
+        self.settings.sync()
+
+    def has_own_password(self) -> bool:
+        return "$" in str(self.settings.value("eng_senha", "") or "")
+
+    def change_eng_password(self) -> bool:
+        if self.op_mode != ENG:
+            QMessageBox.information(self, "Senha da engenharia",
+                                    "Entre no modo engenharia (com a senha atual) para alterar a senha.")
+            return False
+        return self._new_password("Nova senha (mínimo 4 caracteres):")
+
+    def _new_password(self, label: str) -> bool:
+        new, ok = ask_password(self, "Senha da engenharia", label)
+        if not ok:
+            return False
+        if len(new) < 4 or new == DEFAULT_ENG_PASSWORD:
+            QMessageBox.warning(self, "Senha da engenharia",
+                                "A senha precisa ter pelo menos 4 caracteres e ser diferente da inicial.")
+            return False
+        again, ok = ask_password(self, "Senha da engenharia", "Repita a nova senha:")
+        if not ok or again != new:
+            QMessageBox.warning(self, "Senha da engenharia", "As senhas não conferem. Nada foi alterado.")
+            return False
+        self.set_eng_password(new)
+        QMessageBox.information(self, "Senha da engenharia", "Senha alterada.")
+        return True
+
     def set_op_mode(self, mode: str) -> None:
         if self.running:
             self.mode_btns[self.op_mode].setChecked(True)
             return
+        if mode == ENG and not self.eng_unlocked:
+            pw, ok = ask_password(self, "Modo engenharia", "Senha do modo engenharia:")
+            if not ok or not self.check_eng_password(pw):
+                if ok:
+                    QMessageBox.warning(self, "Modo engenharia", "Senha incorreta.")
+                self.mode_btns[self.op_mode].setChecked(True)
+                return
+            if not self.has_own_password() and not self._new_password(
+                    "Primeiro acesso: defina a senha da engenharia (mínimo 4 caracteres, "
+                    "diferente da inicial):"):
+                self.mode_btns[self.op_mode].setChecked(True)   # sem trocar a inicial, não entra
+                return
+            self.eng_unlocked = True
+        if mode == PROD:
+            self.eng_unlocked = False                # voltar à engenharia pede a senha de novo
         self.op_mode = mode
         self.mode_btns[mode].setChecked(True)
         self.stack.setCurrentIndex(0 if mode == ENG else 1)
@@ -1067,10 +1174,13 @@ class MainWindow(QMainWindow):
             if not self.session.is_open:
                 return
         if ask(self, "Iniciar procedimento",
-               f"O procedimento vai ler o firmware e a configuração atual e depois programar a "
-               f"velocidade de reset de pan e tilt em {TARGET_RESET_SPEED} e GRAVAR com DS.\n\n"
-               "No meio dele será pedido para desligar e religar a fonte do PTU.\n\n"
-               "Iniciar?") != QMessageBox.StandardButton.Yes:
+               "O procedimento vai ler o firmware e a configuração atual e depois:\n\n"
+               f"• restaurar a configuração de FÁBRICA (DF) e gravar (DS);\n"
+               f"• programar a velocidade de reset de pan e tilt em {TARGET_RESET_SPEED} e GRAVAR (DS);\n"
+               "• fazer o RESET (R): os eixos vão até os limites de curso;\n"
+               f"• posicionar pan e tilt em +{TEST_ANGLE_DEG:.0f}° e −{TEST_ANGLE_DEG:.0f}°;\n"
+               "• conferir resolução, limites e velocidade de reset.\n\n"
+               "Mantenha o curso dos eixos livre. Iniciar?") != QMessageBox.StandardButton.Yes:
             return
         self.prod_meta = {**self._ident(), "inicio": time.time(),
                           "porta": self._port_desc(), "alvo": TARGET_RESET_SPEED}
@@ -1207,14 +1317,23 @@ class MainWindow(QMainWindow):
         self.port.setEnabled(not on)
         self.baud.setEnabled(not on)
         run = self.running
-        self.ds_btn.setEnabled(on and not run)
+        eng = self.op_mode == ENG
+        self.ds_btn.setEnabled(on and not run and eng)
         self.halt_btn.setEnabled(on)
         self.connect_btn.setEnabled(not run)
         for b in self.mode_btns.values():
             b.setEnabled(not run)
         for a in self.mode_actions.values():
             a.setEnabled(not run)
-        self.input.setEnabled(not run)
+        self.input.setEnabled(not run and eng)
+        self.send_btn.setEnabled(not run and eng)
+        self.input.setPlaceholderText(
+            "Digite o comando (ex.: RPS) e tecle Enter — vai com <CR><LF>" if eng
+            else "Teclado desabilitado no modo produção (use ▶ Iniciar procedimento)")
+        self.pw_action.setEnabled(eng and not run)
+        for a in self.eng_actions:                   # projeto e sequências: só na engenharia
+            a.setEnabled(eng and not run)
+        self.seq_menu.menuAction().setEnabled(eng)
         self.seq_table.setEnabled(not run)
         self.prod_start.setEnabled(not run)
         self.prod_cancel.setEnabled(run and self.seq_kind == "producao")
@@ -1238,8 +1357,8 @@ class MainWindow(QMainWindow):
         self.operador.setText(str(self.settings.value("operador", "")))
         self.op_id.setText(str(self.settings.value("op_id", "")))
         self.modelo.setText(str(self.settings.value("modelo", DEFAULT_MODEL)) or DEFAULT_MODEL)
-        mode = str(self.settings.value("op_mode", ENG))
-        self.set_op_mode(mode if mode in (ENG, PROD) else ENG)
+        # sempre abre na produção: a engenharia pede senha
+        self.set_op_mode(PROD)
 
     def _save_settings(self) -> None:
         self.settings.setValue("geometry", self.saveGeometry())

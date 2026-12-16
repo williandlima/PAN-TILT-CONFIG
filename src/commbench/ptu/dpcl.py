@@ -18,6 +18,8 @@ from collections import deque
 from dataclasses import dataclass, field
 
 _NUMBER = re.compile(r"[-+]?\d+(?:\.\d+)?")
+# andamento do reset: "!T", "!T!P", "!T!T!P!P*" (mesma regra de docklight/runner)
+_RESET_LINE = re.compile(r"^\s*(?:![TP])+\*?\s*$")
 
 
 class LineAssembler:
@@ -158,6 +160,11 @@ class ResponseTracker:
             return None                       # eco do comando ou texto livre
         now = time.monotonic()
         self.expire(now)
+        if _RESET_LINE.match(s):
+            # andamento de um reset ('!T', '!T!P'...): não é resposta. Só a linha
+            # final ('...*') responde a um R pendente; sem R pendente, é ignorada.
+            if not (s.endswith("*") and self._pending and self._pending[0][1] == "R"):
+                return None
         if not self._pending:
             return None
         t0, cmd, wall = self._pending.popleft()

@@ -13,16 +13,18 @@ from dataclasses import dataclass
 
 # Só entram comandos com fonte. Pedido do operador: na Ajuda, somente os
 # oficiais — os de nomenclatura da família sem confirmação (PA, PL, PB, PM, PH,
-# WP, DR, DF, V, HP/HT) e os de semântica adotada do Commander (RE/RP/RT/RD, RQ)
+# WP, DR, V, HP/HT) e os de semântica adotada do Commander (RE/RP/RT/RD, RQ)
 # ficaram de fora de propósito. Volte a incluí-los só com a página do manual.
 MANUAL = "Manual FLIR (foto da página)"
 PTC = "Procedimento PTC (unidade real)"
 DRIVER = "Driver que opera o PTU real"
+PROD = "Configuração de produção (engenharia do produto)"
 
 FONTES = {
     MANUAL: "E-Series Pan-Tilt Command Reference Manual, cap. 17, conferido em fotos das páginas",
     PTC: "procedimento PTC executado com o Docklight numa unidade com firmware v3.5.0",
     DRIVER: "aparece literalmente em drivers que comandam o PTU real (FLIR-PTU-Python, flir_pantilt_d46)",
+    PROD: "sequência de configuração de produção informada pela engenharia (DF › DS › RPS › RTS › DS › R)",
 }
 
 
@@ -73,6 +75,7 @@ COMANDOS: list[Cmd] = [
     Cmd(_M, "M / ME / MD", "Lê / liga / desliga o modo monitor (varredura automática)", "MD", DRIVER),
     # ---- gravação
     Cmd(_G, "DS", "Grava como padrão TODOS os parâmetros em vigor (pede confirmação)", "DS", PTC),
+    Cmd(_G, "DF", "Restaura a configuração de fábrica (pede confirmação). Grave com DS", "DF", PROD),
     # ---- serial
     Cmd(_S, "@(baud,0,F)", "Configura a porta serial do host", "@(9600,0,F)", DRIVER),
     # ---- GPM

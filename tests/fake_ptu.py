@@ -2,14 +2,18 @@
 
 Repete o que o procedimento PTC registrou numa unidade real (firmware v3.5.0):
 eco de cada byte, '*' para comando aceito, '* Tilt/Pan reset speed is N' na
-consulta, e a mensagem de partida ao religar. O resto é resposta de teste —
-NÃO é formato confirmado do PTU (o texto do V, em especial, é inventado aqui
-de propósito, só para exercitar o programa).
+consulta, a mensagem de partida ao religar e '!T!T!P!P*' no fim do reset. O
+resto é resposta de teste — NÃO é formato confirmado do PTU (o texto do V, de
+PR/TR, PN/PX/TN/TX e PP/TP, em especial, é inventado aqui de propósito, só
+para exercitar o programa). Os valores de fábrica também são de teste.
 
 Modos de defeito, para ver a folha mostrar a falha:
-  ds_saves=False   -> DS responde '*' mas não grava (após religar volta o antigo)
-  refuse={"RPS500"} -> esses comandos respondem '!'
-  silent={"DS"}    -> esses comandos não respondem
+  ds_saves=False      -> DS responde '*' mas não grava (após religar volta o antigo)
+  refuse={"RPS500"}   -> esses comandos respondem '!'
+  silent={"DS"}       -> esses comandos não respondem
+  limits={"TX": 2500} -> limite diferente do exigido
+  res=46.2857         -> resolução diferente da exigida
+  pos_error=3         -> o eixo para 3 contagens antes do alvo
 """
 
 import socket
@@ -21,9 +25,17 @@ BANNER = (b"\x00\x00?\x00\r\n### PAN-TILT CONTROLLER\r\n"
 
 
 class FakePtu:
-    def __init__(self, ds_saves: bool = True, refuse=(), silent=(), version_reply="* v3.5.0") -> None:
-        self.saved = {"RTS": 1000, "RPS": 1000}
+    FACTORY = {"RTS": 1000, "RPS": 1000}
+
+    def __init__(self, ds_saves: bool = True, refuse=(), silent=(), version_reply="* v3.5.0",
+                 limits=None, res: float = 42.631579, pos_error: int = 0, reset_s: float = 0.3) -> None:
+        self.saved = {"RTS": 1200, "RPS": 1200}       # configuração "anterior" da unidade
         self.cur = dict(self.saved)
+        self.limits = {"PN": -14186, "PX": 14186, "TN": -7599, "TX": 2533, **(limits or {})}
+        self.res = res
+        self.pos = {"PP": 0, "TP": 0}
+        self.pos_error = pos_error
+        self.reset_s = reset_s
         self.ds_saves = ds_saves
         self.refuse = {c.upper() for c in refuse}
         self.silent = {c.upper() for c in silent}
@@ -43,7 +55,10 @@ class FakePtu:
 
     def _send(self, data: bytes) -> None:
         if self._conn is not None:
-            self._conn.sendall(data)
+            try:
+                self._conn.sendall(data)
+            except OSError:                           # teste já fechou a conexão
+                pass
 
     def _serve(self) -> None:
         self._conn, _ = self._srv.accept()
@@ -81,11 +96,38 @@ class FakePtu:
             if self.ds_saves:
                 self.saved = dict(self.cur)
             return "*"
+        if cmd == "DF":
+            self.cur = dict(self.FACTORY)
+            return "*"
+        if cmd == "R":
+            threading.Thread(target=self._reset, daemon=True).start()
+            return None                               # responde quando o reset termina
+        if cmd == "A":
+            return "*"
         if cmd == "V":
             return self.version_reply
-        if cmd in ("PS", "TS", "PU", "TU", "PNU", "PXU", "TNU", "TXU", "PR", "TR"):
+        if cmd in ("PR", "TR"):
+            return f"* {self.res:.6f} seconds arc per position"
+        if cmd in self.limits:
+            ax = "Pan" if cmd[0] == "P" else "Tilt"
+            kind = "Minimum" if cmd[1] == "N" else "Maximum"
+            return f"* {kind} {ax} position is {self.limits[cmd]}"
+        if cmd in ("PP", "TP"):
+            return f"* Current {'Pan' if cmd == 'PP' else 'Tilt'} position is {self.pos[cmd]}"
+        if cmd[:2] in ("PP", "TP") and cmd[2:].lstrip("-").isdigit():
+            v = int(cmd[2:])
+            self.pos[cmd[:2]] = v - (self.pos_error if v > 0 else -self.pos_error)
+            return "*"
+        if cmd in ("PS", "TS", "PU", "TU", "PNU", "PXU", "TNU", "TXU"):
             return "* 1000"
         return "! Illegal command"
+
+    def _reset(self) -> None:
+        time.sleep(self.reset_s / 2)
+        self._send(b"!T!T")
+        time.sleep(self.reset_s / 2)
+        self.pos = {"PP": 0, "TP": 0}
+        self._send(b"!P!P*\r\n")
 
     def power_cycle(self) -> None:
         """Desliga e liga: volta ao que foi gravado e manda a mensagem de partida."""
