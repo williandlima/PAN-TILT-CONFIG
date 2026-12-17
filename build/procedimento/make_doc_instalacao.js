@@ -53,10 +53,10 @@ const LI = s => new Paragraph({ children: runs(s), alignment: AlignmentType.JUST
 const STEPNO = {}; let nStep = 0;
 const FIGS = ['boasvindas', 'licenca', 'componentes', 'pasta', 'instalando', 'concluida', 'u_boasvindas', 'u_confirmar', 'u_desinstalando', 'u_concluida'];
 const fig = k => { const i = FIGS.indexOf(k); if (i < 0) throw new Error('figura ' + k); return 'Figura ' + (i + 1); };
-const QUADROS = ['siglas', 'requisitos', 'assistente', 'componentes', 'resultado', 'problemas'];
+const QUADROS = ['siglas', 'requisitos', 'ti', 'assistente', 'componentes', 'resultado', 'problemas'];
 const quadro = k => { const i = QUADROS.indexOf(k); if (i < 0) throw new Error('quadro ' + k); return 'Quadro ' + (i + 1); };
 const passo = k => { if (!(k in STEPNO)) throw new Error('passo ' + k + ' ainda não definido'); return 'passo ' + STEPNO[k]; };
-const secao = { obter: 5, instalar: 6, verificar: 7, atualizar: 8, remover: 9, silenciosa: 10, problemas: 11 };
+const secao = { ti: 5, obter: 6, instalar: 7, verificar: 8, atualizar: 9, remover: 10, silenciosa: 11, problemas: 12 };
 
 const IDENT = s => new Paragraph({ children: [t(s, { size: PT_SM, bold: true })], alignment: AlignmentType.CENTER,
   spacing: { before: 240, after: 60, line: L1 }, keepNext: true, keepLines: true });
@@ -134,7 +134,7 @@ const C3 = [2600, 2900, W - 5500];
 const body = [
   H1('1 OBJETIVO'),
   P('Este Procedimento de Instalação (PI) instala, verifica, atualiza e remove o PAN-TILT CONFIG ' + VERSAO + ' em notebooks Windows 10/11 de 64 bits, usando o instalador `' + EXE + '`. O PAN-TILT CONFIG é o programa usado no Procedimento de Configuração e Teste (PTC) do pan-tilt FLIR PTU-D300E.'),
-  P('O instalador já traz tudo o que o programa precisa para rodar: não é preciso instalar Python nem outro programa antes.'),
+  P('Antes da instalação, a equipe de TI da empresa instala em cada notebook o Python 3.12 e o driver da FTDI do conversor RS-485 (seção ' + secao.ti + '). Depois disso, o instalador do PAN-TILT CONFIG copia tudo o que o programa precisa para rodar.'),
   spacer(),
   box('ATENÇÃO', [
     '**Permissão de administrador:** a instalação, a atualização e a remoção pedem a senha ou a confirmação de um administrador do Windows.',
@@ -154,6 +154,9 @@ const body = [
     ['PTC', 'Procedimento de Configuração e Teste'],
     ['UAC', 'Controle de Conta de Usuário do Windows (janela que pede confirmação de administrador)'],
     ['SmartScreen', 'Proteção do Windows que avisa ao abrir um programa sem assinatura digital'],
+    ['TI', 'Equipe de Tecnologia da Informação da empresa (administra os notebooks)'],
+    ['FTDI', 'Fabricante do chip USB-serial do conversor RS-485; o driver dele cria a porta COM no Windows'],
+    ['VCP', 'Virtual COM Port: driver que faz o conversor USB aparecer como porta COM'],
     ['SHA-256', 'Código de conferência do arquivo: se um único byte mudar, o código muda'],
     ['Assistente', 'Sequência de telas do instalador (Próximo, Instalar, Concluir)'],
   ]),
@@ -163,20 +166,44 @@ const body = [
     ['Sistema operacional', 'Windows 10 ou Windows 11, **64 bits**. Em 32 bits ou Windows mais antigo o instalador para com aviso.'],
     ['Usuário', 'Conta com permissão de administrador, ou um administrador presente para confirmar o UAC.'],
     ['Espaço em disco', 'Cerca de 100 MB livres na unidade C: (programa instalado com cerca de 80 MB).'],
+    ['Instalado pela TI', 'Python 3.12 (64 bits) e driver VCP da FTDI do conversor RS-485, conforme a seção ' + secao.ti + ' (' + quadro('ti') + ').'],
     ['Arquivo', '`' + EXE + '` (cerca de 20 MB) **ou** as ' + PARTES + ' partes `' + 'PAN-TILT-CONFIG-Setup-' + VERSAO + '.parteNdeM.zip` (cada uma menor que 4 MB).'],
     ['Conferência', 'SHA-256 do instalador ' + VERSAO + ':' + (SHA ? ' `' + SHA + '`' : ' conforme o arquivo SHA256.txt da versão.')],
   ]),
 
-  H1('5 OBTER E CONFERIR O INSTALADOR'),
+  H1('5 PRÉ-REQUISITOS A CARGO DA TI'),
+  P('Antes da instalação do PAN-TILT CONFIG, a **equipe de TI** da empresa deve instalar em cada notebook os dois itens do ' + quadro('ti') + '. As duas instalações exigem permissão de administrador e são feitas **uma única vez** por notebook. O operador não executa esta seção.'),
+  ...QUADRO('ti', 'Itens instalados pela TI', [2500, 2400, W - 4900], ['ITEM', 'ORIGEM', 'PARA QUE SERVE'], [
+    ['Python 3.12 (64 bits)', 'python.org › Downloads › Windows (instalador de 64 bits)', 'Ambiente Python exigido pela empresa no notebook do pan-tilt.'],
+    ['Driver VCP da FTDI', 'ftdichip.com › Drivers › VCP Drivers (Windows, executável de instalação)', 'Faz o conversor USB/RS-485 aparecer como porta COM ("USB Serial Port"). Sem ele, a porta não aparece no PAN-TILT CONFIG.'],
+  ]),
+  H2('5.1 Python 3.12'),
+  STEP('**Baixar** o instalador do Python 3.12 para Windows **64 bits** em python.org (ou da área de software homologado da TI).', 'python'),
+  STEP('**Executar** o instalador como administrador, **marcar** "Add python.exe to PATH" e **escolher** **Customize installation**.'),
+  STEP('Em **Advanced Options**, **marcar** "Install Python 3.12 for all users" e **clicar** em **Install**.'),
+  STEP('**Abrir** um Prompt de Comando novo e **executar**:'),
+  CMD('py --version'),
+  VER('a resposta é "Python 3.12" seguido do número da revisão (por exemplo, "Python 3.12.8").'),
+  NOTA('o PAN-TILT CONFIG traz o próprio Python embutido na pasta `runtime` e não depende desta instalação para abrir; o Python 3.12 do sistema fica disponível para as ferramentas da empresa.'),
+  H2('5.2 Driver VCP da FTDI do conversor RS-485'),
+  STEP('**Baixar** de ftdichip.com (Drivers › VCP Drivers) o instalador do driver para Windows (arquivo executável, "setup executable").', 'ftdi'),
+  STEP('Com o conversor **desconectado**, **executar** o instalador como administrador, **clicar** em **Extract**, **Next**, **aceitar** a licença e **clicar** em **Next** e **Finish**.'),
+  STEP('**Conectar** o conversor USB/RS-485 a uma porta USB do notebook e **aguardar** alguns segundos.'),
+  STEP('**Abrir** o Gerenciador de Dispositivos (tecla Windows + X › Gerenciador de Dispositivos) e **expandir** "Portas (COM e LPT)".'),
+  VER('aparece "USB Serial Port (COMx)" sem ponto de exclamação amarelo, e em "Controladores USB" aparece "USB Serial Converter". Anotar o número da COM: é o que o operador escolhe em **Porta** no PAN-TILT CONFIG.'),
+  NOTA('em notebooks com acesso ao Windows Update o driver pode se instalar sozinho ao conectar o conversor; mesmo assim, conferir o Gerenciador de Dispositivos. A COM fica associada à porta USB: usar sempre a mesma porta USB evita que o número mude.'),
+  STEP('**Desconectar** o conversor. Os pré-requisitos estão prontos; seguir na seção ' + secao.obter + '.'),
+
+  H1('6 OBTER E CONFERIR O INSTALADOR'),
   P('Usar a opção A quando for possível copiar o arquivo de 20 MB inteiro; caso contrário, usar a opção B (partes menores que 4 MB).'),
-  H2('5.1 Opção A – arquivo .exe'),
+  H2('6.1 Opção A – arquivo .exe'),
   STEP('**Copiar** `' + EXE + '` e o `SHA256.txt` da versão para uma pasta do notebook (por exemplo, Downloads).', 'copiar'),
   STEP('**Abrir** o Prompt de Comando nessa pasta (na barra de endereço do Explorador de Arquivos, **digitar** `cmd` e **teclar** Enter).'),
   STEP('**Executar** o comando abaixo:'),
   CMD('certutil -hashfile ' + EXE + ' SHA256'),
   VER('o código mostrado é igual ao do `SHA256.txt`' + (SHA ? ' (`' + SHA.slice(0, 8) + '…' + SHA.slice(-8) + '`)' : '') + '. Se for diferente, **não instalar**: copiar o arquivo de novo.'),
   STEP('**Ir** para a seção ' + secao.instalar + '.'),
-  H2('5.2 Opção B – partes menores que 4 MB'),
+  H2('6.2 Opção B – partes menores que 4 MB'),
   STEP('**Baixar** as ' + PARTES + ' partes `PAN-TILT-CONFIG-Setup-' + VERSAO + '.parteNdeM.zip` (todas) para a mesma pasta.', 'baixar'),
   STEP('**Selecionar** todas as partes, **clicar** com o botão direito e **escolher** **Extrair tudo…**, com o mesmo destino para todas.'),
   STEP('Na pasta de destino, **executar** `JUNTAR-E-INSTALAR.bat`.'),
@@ -184,7 +211,7 @@ const body = [
   NOTA('se a janela disser "Falta a parte N de M", baixar a parte indicada e repetir. Se disser "O instalador montado está corrompido", baixar todas as partes de novo.'),
   STEP('**Seguir** na seção ' + secao.instalar + ' a partir do ' + 'passo ' + (nStep + 3) + ' (o instalador já está aberto).'),
 
-  H1('6 INSTALAR'),
+  H1('7 INSTALAR'),
   P('O ' + quadro('assistente') + ' resume as telas do assistente, na ordem em que aparecem.'),
   ...QUADRO('assistente', 'Telas do assistente de instalação ' + VERSAO, C3, ['TELA', 'O QUE APARECE', 'AÇÃO'], [
     ['Versão anterior (só se houver)', '"O PAN-TILT CONFIG x.y.z está instalado e será substituído pela versão ' + VERSAO + '"', 'Fechar o programa e clicar em **OK**'],
@@ -220,7 +247,7 @@ const body = [
   STEP('Na tela **Instalação concluída**, **desmarcar** "Abrir o PAN-TILT CONFIG agora" e **clicar** em **Concluir** (' + fig('concluida') + ').', 'concluir'),
   ...FIG('concluida', 'Instalação concluída, com "Abrir o PAN-TILT CONFIG agora" desmarcado', 'i6_concluida.png'),
 
-  H1('7 VERIFICAR A INSTALAÇÃO'),
+  H1('8 VERIFICAR A INSTALAÇÃO'),
   STEP('No menu Iniciar, **abrir** a pasta **PAN-TILT CONFIG** e **conferir** os atalhos do ' + quadro('resultado') + '.', 'verificar'),
   ...QUADRO('resultado', 'O que a instalação deixa no notebook', [3300, W - 3300], ['LOCAL', 'CONTEÚDO'], [
     ['Menu Iniciar › PAN-TILT CONFIG', 'PAN-TILT CONFIG; Verificar instalação; Desinstalar PAN-TILT CONFIG.'],
@@ -238,7 +265,7 @@ const body = [
   STEP('**Conferir** em **Configurações › Aplicativos** que o PAN-TILT CONFIG aparece com a versão ' + VERSAO + '.'),
   NOTA('a instalação está concluída. Para configurar e testar o pan-tilt, seguir o PTC a partir da seção de preparação.'),
 
-  H1('8 ATUALIZAR PARA UMA VERSÃO NOVA'),
+  H1('9 ATUALIZAR PARA UMA VERSÃO NOVA'),
   P('A atualização usa o instalador da versão nova; não é preciso desinstalar antes.'),
   STEP('**Fechar** o PAN-TILT CONFIG.', 'atualizar'),
   STEP('**Obter** e **conferir** o instalador novo conforme a seção ' + secao.obter + '.'),
@@ -247,7 +274,7 @@ const body = [
   STEP('**Repetir** a seção ' + secao.verificar + '.'),
   NOTA('ficam mantidos: a senha da engenharia, as preferências do operador e os projetos, logs e folhas salvos pelo usuário. A pasta de instalação proposta é a mesma da versão anterior.'),
 
-  H1('9 DESINSTALAR'),
+  H1('10 DESINSTALAR'),
   STEP('**Fechar** o PAN-TILT CONFIG.', 'remover'),
   STEP('**Abrir** **Configurações › Aplicativos**, **localizar** PAN-TILT CONFIG e **clicar** em **Desinstalar** (ou usar menu Iniciar › PAN-TILT CONFIG › **Desinstalar PAN-TILT CONFIG**).'),
   STEP('No UAC, **clicar** em **Sim**.'),
@@ -262,14 +289,14 @@ const body = [
   VER('somem a pasta do menu Iniciar, o atalho da Área de Trabalho, a pasta `' + PASTA + '` e o item em Configurações › Aplicativos.'),
   NOTA('a remoção não apaga a senha da engenharia, as preferências nem os projetos, logs e folhas do usuário em Documentos: são dados do usuário, não do programa.'),
 
-  H1('10 INSTALAÇÃO SILENCIOSA (EQUIPE DE TI)'),
+  H1('11 INSTALAÇÃO SILENCIOSA (EQUIPE DE TI)'),
   P('Para instalar em vários notebooks sem o assistente, executar em um Prompt de Comando **aberto como administrador**:'),
   CMD(EXE + ' /S'),
   P('A instalação silenciosa usa os componentes padrão do ' + quadro('componentes') + ' e a pasta `' + PASTA + '`; uma versão anterior é substituída sem pergunta. Para remover em silêncio:'),
   CMD('"' + PASTA + '\\Desinstalar.exe" /S'),
   NOTA('depois da instalação silenciosa, executar a seção ' + secao.verificar + ' em cada notebook.'),
 
-  H1('11 RESOLUÇÃO DE PROBLEMAS'),
+  H1('12 RESOLUÇÃO DE PROBLEMAS'),
   ...QUADRO('problemas', 'Resolução de problemas da instalação', [3400, W - 3400], ['SINTOMA', 'AÇÃO'], [
     ['SHA-256 diferente do SHA256.txt', 'Não instalar. Copiar ou baixar o instalador de novo e repetir a conferência (' + passo('copiar') + ').'],
     ['JUNTAR-E-INSTALAR.bat: "Falta a parte N de M"', 'Baixar a parte indicada, extraí-la na mesma pasta e executar o .bat de novo.'],
@@ -278,6 +305,8 @@ const body = [
     ['UAC pede senha que o operador não tem', 'Chamar um administrador do notebook (ou a TI) para confirmar.'],
     ['"O PAN-TILT CONFIG precisa do Windows 64 bits" ou "… do Windows 10 ou mais novo"', 'O notebook não atende ao ' + quadro('requisitos') + '. Usar outro notebook.'],
     ['Erro ao gravar arquivos durante a instalação', 'Fechar o PAN-TILT CONFIG e clicar em **Repetir**. Persistindo, reiniciar o notebook e instalar de novo.'],
+    ['A COM do conversor não aparece, ou aparece com ponto de exclamação amarelo', 'Driver da FTDI ausente ou com erro: a TI reinstala o driver (' + passo('ftdi') + ') e confere o Gerenciador de Dispositivos com o conversor conectado.'],
+    ['"py" não é reconhecido no Prompt de Comando', 'Python 3.12 não instalado ou sem PATH: a TI repete a seção 5.1 (' + passo('python') + ').'],
     ['"Verificar instalação" mostra FALHOU', 'Desinstalar (seção ' + secao.remover + '), instalar de novo e repetir a verificação. Persistindo, informar a engenharia com a mensagem mostrada.'],
     ['O programa não abre pelo atalho', 'Executar "Verificar instalação". Se der OK, abrir de novo pelo menu Iniciar; se não, reinstalar.'],
   ]),
